@@ -1,6 +1,6 @@
 # TINY LLM — build, train, test and serve your own small language model
 
-> This README documents TINY LLM PROGRAM VERSION 9.
+> This README documents TINY LLM PROGRAM VERSION 10.
 > If you use a different copy of the program, a few prompts or defaults may differ.
 
 ---
@@ -106,19 +106,21 @@ PyTorch is installed separately because there are CPU and GPU builds. Use the se
 
 ## 4. Starting the program
 
-- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_7_9_1.py` and press **F5**.
-- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_7_9_1.py`
+- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_10.py` and press **F5**.
+- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_10.py`
+
+> **File name.** If your copy is named `TINY LLM PROGRAM VERSION 10.py` (with spaces), rename it to `TINY_LLM_PROGRAM_VERSION_10.py`. The `serve.py` written by option 4-2 imports the program by its file name, and a name with spaces makes that script fail.
 
 Start it from the folder where you want your files kept: the program creates a **`saved_models`** folder in the *current working folder* (see section 9).
 
 On start-up you see the banner and which device will be used:
 
 ```
-TINY LLM — INTERACTIVE INTERFACE
+TINY LLM — INTERACTIVE INTERFACE   (the banner also shows version 10)
 Device: cuda        (or: Device: cpu)
 ```
 
-Then the main menu appears.
+Then the main menu appears. If an option hits an unexpected error, the program prints the details and returns to the main menu. It stops only if the menu fails three times in a row right after restarting.
 
 ---
 
@@ -177,7 +179,7 @@ Creates a new model and trains it on your text.
 
 After choosing saved datasets it asks *"Add more paths on top? (y/n)"*. A path can be a **`.txt` file** or a **folder** (all `.txt` and `.md` files inside it, including sub-folders, are read). All chosen sources are joined into one training text.
 
-**Step 2: model name.** Default `default_model`. If a model with that name has an **unfinished training session**, you see its saved settings and the question *"Reload all saved parameters and resume? (y/n)"*. Answer `y` to continue exactly where you stopped (no further questions are asked). If only a backup file exists, you are asked *"Backup found … Resume? (y/n)"*.
+**Step 2: model name.** Default `default_model`. If a model with that name has an **unfinished training session**, you see its saved settings and the question *"Reload all saved parameters and resume? (y/n)"*. Answer `y` to continue exactly where you stopped (no further questions are asked). If only a backup file exists, you are asked *"Backup found … Resume? (y/n)"*. If the name belongs to an existing model and you are starting fresh, the program lists the files it would replace and asks *"Overwrite it? (y/n)"*.
 
 **Step 3: settings.**
 
@@ -204,11 +206,11 @@ Epoch  3/10  [█████████░░░░░░░░░░░░░
 | Action | Effect |
 |---|---|
 | **Ctrl+C** | Stops almost immediately (after the current batch), saves a backup and pauses |
-| Type **`q`** then Enter (`quit`, `s`, `stop` and `x` also work) | Stops cleanly **after the current epoch**, saves a backup and pauses |
+| Type **`q`** then Enter (`quit`, `s`, `stop` and `x` also work) | Stops cleanly **after the current epoch**, saves a backup and pauses. The listener closes when training ends, so it does not swallow your next input |
 
-In **IDLE** the `q` key is not available (the program tells you so); use **Ctrl+C**.
+In **IDLE**, or when input is piped, the `q` key is not available (the program tells you so); use **Ctrl+C**.
 
-**Resuming.** Run option 1 again with the **same model name** and answer `y` to resume (or use option 2 → 1, below). All settings are restored automatically. (The on-screen hint that mentions "Option 8" is out of date; use option 1 or option 2 → 1.)
+**Resuming.** Run option 1 again with the **same model name** and answer `y` to resume (or use option 2 → 1, below). All settings and every data source are restored automatically. If a saved source has been moved or deleted, the resume stops with a message instead of training on less data. (The on-screen hint that mentions "Option 8" is out of date; use option 1 or option 2 → 1.)
 
 **If the target loss is not reached.** When you set an early-stop target and training finishes without reaching it, the program offers *"Extra epochs to train:"*. Type a number to continue the same session for that many more epochs, or press Enter to stop and keep the saved model.
 
@@ -239,7 +241,7 @@ You choose the model from a numbered list of your saved models (type the number 
 Continues training an existing model.
 
 1. Pick the model. If it has an unfinished session you can resume it (*"Resume from saved parameters? (y/n)"*).
-2. Otherwise choose *"Load new training data? (y = new file, n = use previous)"*. With `y` you pick data as in option 1; with `n` the previous dataset is used.
+2. Otherwise choose *"Load new training data? (y = new file, n = use previous)"*. With `y` you pick data as in option 1; with `n` all the sources of the previous run are reloaded. Resuming a paused run keeps the planned total number of epochs (a run paused exactly at its last epoch trains one more).
 3. Settings: **Extra epochs** (10), **Learning rate** (0.001), **Weight decay** (0.01), **Batch size** (4), **Backup every N epochs** (5), **Early-stop target loss** (none).
 4. Training runs exactly as in option 1. A new (not resumed) run starts a new session in the loss history (see 7.5).
 5. Afterwards you are offered the optional question-file scoring (see "Question-file scoring" below).
@@ -264,7 +266,7 @@ A live loop where **your model answers, Ollama scores the answer from 0 to 10, a
 Setup questions:
 - Which Ollama model should judge the answers.
 - Optional extra instructions for the judge.
-- *"Pause when the average score reaches (0–10, Enter to skip)"*: a target average.
+- *"Pause when the average score reaches (0–10, Enter to skip)"*: a target average. It must be above 0 and at most 10.
 - Where the questions come from: **1 — type them yourself**, or **2 — load them from a folder** of `.txt`/`.md` files (format in section 8.5). If you used a folder before, you are asked whether to use it again. With a folder you choose **1 — manual** (you press a key for each next question) or **2 — automatic** (it runs by itself).
 
 Commands inside the loop:
@@ -277,6 +279,8 @@ Commands inside the loop:
 | `feedback` | show statistics: number of answers, average, best, worst, how many were good (6 or more) and how many need improvement, plus the low-scoring answers |
 | `improve` | fine-tune the model on the collected feedback. You choose the number of epochs (5–15 is recommended). The model is saved afterwards |
 | `quit` | print the final statistics and leave |
+
+The judge is asked for a structured reply, but free-text scores such as `8/10` or `4/5` are also understood. A request waits up to 120 seconds and is tried twice. If there is still no usable score, the answer is left unscored ("Could not score this answer") rather than given a made-up number.
 
 How scores are read: **8–10 excellent**, **6–7.9 good**, **below 6 needs improvement** (the answer is added to the learning set). When the running average reaches your target, the loop says **TARGET REACHED**: press Enter to keep going, or type `quit` to save the model and exit.
 
@@ -381,6 +385,7 @@ Lets other programs use your model through the same API style as Ollama.
 
 - Prompts: **Port** (default **11435**; real Ollama uses 11434), **Temperature** (0.8) and **Max tokens** (200).
 - Press **Enter** in the console to stop the server.
+- If the port is busy, forbidden or out of range, the program explains why and returns to the menu.
 - Endpoints: `GET /api/tags` (list the model), `GET /api/version`, `POST /api/show`, `POST /api/generate` and `POST /api/chat` (streaming by default, or non-streaming with `"stream": false`).
 - Other apps use it by pointing their Ollama host to `localhost:11435`. (This program's own Ollama features always talk to the real Ollama at `localhost:11434`.)
 
@@ -460,6 +465,8 @@ If matplotlib is not installed, or the CSV is open in another program (Excel loc
 - A **backup** (`<model>_backup.pt`) holds the weights, the optimizer state, the schedule position and the epoch. It is rewritten every *N* epochs and whenever you stop.
 - A small **session file** (`<model>_train_state.json`) stores your settings and progress so a resume needs no re-typing.
 - When training finishes normally the final weights are saved as `<model>.pt`.
+- Weights and backups are first written to a temporary `.tmp` file and then swapped into place, so an interrupted save leaves the previous file intact.
+- If a weights file is damaged or does not match the model, the program says so and returns to the menu.
 - Backups made by older program versions (plain Adam) can still be resumed. The weights and schedule are restored and the optimizer's running averages start fresh, which the program tells you.
 
 ### 7.7 Reading the evaluation numbers
@@ -469,6 +476,8 @@ If matplotlib is not installed, or the CSV is open in another program (Excel loc
 | **Loss** | Average cross-entropy on the next token. Lower is better |
 | **Perplexity** | `exp(loss)`: roughly "how many tokens the model is torn between". Lower is better |
 | **Accuracy** | How often the model's top guess is the exact next token |
+
+**BPE models.** One BPE token usually covers several characters, so per-token perplexity reads higher than for a character-level model of similar skill. The program therefore rates BPE models on a **character-level-equivalent perplexity**, shown as the extra "≈ char-level" row. The validation gap is scaled the same way, and a model within 5 % of random guessing is never rated above "poor".
 
 Rating from perplexity: **below 5 excellent**, **below 15 good**, **below 50 fair**, **below 200 poor**, otherwise **very poor**.
 
@@ -568,7 +577,6 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
   `python -c "import torch; print(torch.cuda.is_available())"`
 - **Batch size matters.** The tiny default model keeps a GPU busy only with bigger batches. On a laptop RTX 3050 the GPU was about 1.5x faster than the CPU at batch size 32 and about 6x faster at batch size 256 (and 8–11x for a larger model). Try 64–256 when you train on a GPU. Larger batches mean fewer updates per epoch, so you may want to adjust the learning rate. Real training is a little slower than these figures because loading data also takes time.
 - Weight files are saved as CPU tensors, so a model trained on a GPU also loads on a computer without one.
-- A separate helper script, **`gpu_smoke_test.py`**, checks your GPU set-up and times CPU against GPU. It does not install anything.
 
 **Windows note: "Smart App Control".** On some Windows 11 PCs, Smart App Control blocks PyTorch's DLL files with the error *"An Application Control policy has blocked this file"* (WinError 4551). It can also start blocking days after a new PC is set up. See the troubleshooting table.
 
@@ -596,7 +604,7 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 ## 12. Limitations and good-to-know
 
 - **Fixed model size in the menus** (64 wide, 2 layers, 4 heads, 32-token windows). Changing it means editing the code.
-- **Resuming reloads only the first data source** recorded for the session (and, for a folder, only its top-level `.txt` files). If you trained on several sources, a resume continues with the first one.
+- A version 9 session file records only one data source, so resuming such a run reloads just that one.
 - A training run stopped with **Ctrl+C** counts the interrupted epoch as done, but that epoch's loss is not plotted.
 - In **2-3**, `quit` does not save the model unless you used `improve` or reached the target.
 - The **server has no password** and listens on every network interface.
@@ -620,3 +628,20 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 | **Checkpoint / backup** | A saved snapshot you can resume from |
 | **Session** | One training run (with its pauses and resumes) |
 | **Fine-tuning** | Further training of an existing model |
+
+---
+
+## 14. Version history
+
+### Version 10
+
+- The `q` stop listener now shuts down when training ends.
+- Resuming a fine-tune keeps the planned total number of epochs.
+- Resuming reloads every data source, not only the first.
+- Ollama judge scoring is more reliable and no longer invents a score.
+- Weights and backups are saved safely, and option 1 asks before overwriting a model.
+- Fixed crashes from a target score of 0, a busy port and bad weights files; other errors return to the menu.
+- BPE models are rated on a character-level-equivalent perplexity.
+- The version number is shown in the menu banner.
+
+Model, backup and tokenizer files are the same format in versions 9 and 10.
