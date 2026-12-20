@@ -2,8 +2,7 @@
 
 > This README documents TINY LLM PROGRAM VERSION 11.
 > If you use a different copy of the program, a few prompts or defaults may differ.
-
----
+> Version 11 is still in beta refer to version 10 for stability
 
 ## Contents
 
@@ -107,17 +106,17 @@ PyTorch is installed separately because there are CPU and GPU builds. Use the se
 
 ## 4. Starting the program
 
-- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_11.py` and press **F5**.
-- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_11.py`
+- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_10.py` and press **F5**.
+- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_10.py`
 
-> **File name.** If your copy is named `TINY LLM PROGRAM VERSION 11.py` (with spaces), rename it to `TINY_LLM_PROGRAM_VERSION_11.py`. The `serve.py` written by option 4-2 imports the program by its file name, and a name with spaces makes that script fail.
+> **File name.** If your copy is named `TINY LLM PROGRAM VERSION 10.py` (with spaces), rename it to `TINY_LLM_PROGRAM_VERSION_10.py`. The `serve.py` written by option 4-2 imports the program by its file name, and a name with spaces makes that script fail.
 
 Start it from the folder where you want your files kept: the program creates a **`saved_models`** folder in the *current working folder* (see section 9).
 
 On start-up you see the banner and which device will be used:
 
 ```
-TINY LLM — INTERACTIVE INTERFACE
+TINY LLM — INTERACTIVE INTERFACE   (the banner also shows version 10)
 Device: GPU 0 - NVIDIA GeForce RTX 3050 6GB Laptop GPU (6.0 GB), fp32      (or: Device: CPU)
 ```
 
@@ -700,13 +699,6 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 
 ## 14. Version history
 
-### Version 11
-
-Changes from version 10. Everything else works as in version 10.
-
-- New main menu option 7: run training on the CPU, one GPU or several GPUs, with optional mixed precision and faster single-GPU training.
-- New main menu option 8: train (or resume training) on a cloud GPU at Modal. Every finished epoch is saved on your computer as it happens, and a price budget with an editable price table stops the run cleanly before the limit.
-
 ### Version 10
 
 - The `q` stop listener now shuts down when training ends.
@@ -717,5 +709,7 @@ Changes from version 10. Everything else works as in version 10.
 - Fixed crashes from a target score of 0, a busy port and bad weights files; other errors return to the menu.
 - BPE models are rated on a character-level-equivalent perplexity.
 - The version number is shown in the menu banner.
+- New main menu option 7: run training on the CPU, one GPU or several GPUs, with optional mixed precision and faster single-GPU training.
+- New main menu option 8: train (or resume training) on a cloud GPU at Modal. Every finished epoch is saved on your computer as it happens, and a price budget with an editable price table stops the run cleanly before the limit.
 
-Model, backup and tokenizer files are the same format in versions 9, 10 and 11.
+Model, backup and tokenizer files are the same format in versions 9 and 10.
