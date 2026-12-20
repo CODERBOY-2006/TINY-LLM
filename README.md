@@ -1,6 +1,6 @@
 # TINY LLM — build, train, test and serve your own small language model
 
-> This README documents TINY LLM PROGRAM VERSION 10.
+> This README documents TINY LLM PROGRAM VERSION 11.
 > If you use a different copy of the program, a few prompts or defaults may differ.
 
 ---
@@ -50,9 +50,10 @@ You do not need to write code. Everything is menu-driven, and every long task ca
 - **Learning-rate schedule**: warm-up, then cosine decay.
 - **Automatic backups** every N epochs; **pause** any time and **resume** later without re-entering settings.
 - Optional **early stopping** when a target loss is reached, with an offer to train extra epochs if it is not.
+- **Cloud training on Modal** (main menu option 8): train on a rented cloud GPU and get the finished model back into `saved_models`.
 - A live one-line progress display with loss, learning rate, time per epoch and ETA.
 - **Loss-per-epoch graph** (PNG) and a **CSV of the loss data**, saved automatically for later analysis.
-- Uses your **NVIDIA GPU automatically** when PyTorch can see one.
+- Runs on the **CPU, one NVIDIA GPU or several GPUs at once** (main menu option 7); a single GPU is used automatically when PyTorch can see one.
 
 **Fine-tuning and feedback**
 - Train more epochs on old or new data.
@@ -106,18 +107,18 @@ PyTorch is installed separately because there are CPU and GPU builds. Use the se
 
 ## 4. Starting the program
 
-- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_10.py` and press **F5**.
-- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_10.py`
+- **IDLE:** open `TINY_LLM_PROGRAM_VERSION_11.py` and press **F5**.
+- **Terminal / Command Prompt:** `python TINY_LLM_PROGRAM_VERSION_11.py`
 
-> **File name.** If your copy is named `TINY LLM PROGRAM VERSION 10.py` (with spaces), rename it to `TINY_LLM_PROGRAM_VERSION_10.py`. The `serve.py` written by option 4-2 imports the program by its file name, and a name with spaces makes that script fail.
+> **File name.** If your copy is named `TINY LLM PROGRAM VERSION 11.py` (with spaces), rename it to `TINY_LLM_PROGRAM_VERSION_11.py`. The `serve.py` written by option 4-2 imports the program by its file name, and a name with spaces makes that script fail.
 
 Start it from the folder where you want your files kept: the program creates a **`saved_models`** folder in the *current working folder* (see section 9).
 
 On start-up you see the banner and which device will be used:
 
 ```
-TINY LLM — INTERACTIVE INTERFACE   (the banner also shows version 10)
-Device: cuda        (or: Device: cpu)
+TINY LLM — INTERACTIVE INTERFACE
+Device: GPU 0 - NVIDIA GeForce RTX 3050 6GB Laptop GPU (6.0 GB), fp32      (or: Device: CPU)
 ```
 
 Then the main menu appears. If an option hits an unexpected error, the program prints the details and returns to the main menu. It stops only if the menu fails three times in a row right after restarting.
@@ -160,6 +161,8 @@ MAIN MENU
   4. Export / Serve model for Ollama
   5. List saved models
   6. Exit
+  7. GPU / compute settings
+  8. Cloud training (Modal)
 ```
 
 Anywhere a prompt shows a default in brackets, **pressing Enter accepts it**.
@@ -415,7 +418,66 @@ Prints the names of all models saved in `saved_models`.
 
 Closes the program.
 
----
+### Option 7 — GPU / compute settings
+
+Chooses where training runs. The choice is saved in `saved_models/compute_settings.json` and used by every option that trains, including after a restart.
+
+| Choice | What it does |
+|---|---|
+| 1. Automatic | The GPU with the most memory, or the CPU if there is none (the default). |
+| 2. Single GPU | One GPU you pick by number. |
+| 3. Multiple GPUs | Several GPUs at once. You pick which (for example `0,1`, or Enter for all). |
+| 4. CPU only | Never uses a GPU. |
+| 5. Precision | Switches between **fp32** (full precision, the default) and **mixed** (bf16 maths on GPUs that support it, otherwise fp16; weights stay fp32). |
+| 6. GPU batching | On by default: the training text is kept on the GPU, so batches are built there instead of on the CPU. |
+
+If a saved GPU is no longer present (or there is no GPU at all), the program says so and falls back to what it can use.
+
+### Option 8 — Cloud training (Modal)
+
+Trains on a rented GPU at [Modal](https://modal.com) instead of your own computer, for example when your laptop GPU is too small or busy. The training text and settings go up, the cloud runs the same training code as a local run, and the model comes back into your local `saved_models` folder. Afterwards it behaves like any local model: generate with it (option 3), fine-tune it (option 2), evaluate it, export it, or resume it.
+
+**One-time setup**
+
+```
+pip install modal
+modal setup
+```
+
+`modal setup` signs you in (it opens your browser). Sub-option 4 below checks that this is done.
+
+| Sub-option | What it does |
+|---|---|
+| 1. Train a new model in the cloud | Same questions as option 1 (batch size defaults to 128 here, as a GPU likes bigger batches), then a summary showing the limit and **one y/n** question before anything is uploaded. |
+| 2. Resume an unfinished session in the cloud | Picks a paused or interrupted session that has a backup (from a local *or* a cloud run) and continues it in the cloud from that backup. |
+| 3. Cloud settings | GPU type (T4, L4, A10G, L40S, A100, H100, or `none` for CPU only), number of GPUs (1–8), time limit in hours, fp32 or mixed precision, and **Prices & budget limit** (below). Saved in `saved_models/cloud_settings.json`. |
+| 4. Check Modal setup | Shows whether `modal` is installed and whether sign-in details exist on this computer. |
+
+**Nothing is lost when a cloud run ends early**
+
+- Cloud runs **back up after every epoch** (there is no "backup every N epochs" question in the cloud), and **every finished epoch is sent straight to your computer and saved there** as it finishes: the weights (`<model>.pt`), the backup, the loss log and the session record. You see `⬇️ Epoch N saved on this computer` each time.
+- So if a run ends early for **any** reason (price budget, time limit, a crash, a lost connection, your computer going to sleep, Ctrl+C, or Modal running out of credit), the last finished epoch is already on your computer, the model from that epoch already works for generation, and sub-option 2 continues from it. At most the epoch that was in progress is lost.
+- The budget and the time limit also stop training **cleanly before they are reached**: when the next epoch would not fit, the run finishes the current epoch, saves everything and stops. Modal's own hard timeout (set to the full limit) is only a safety net behind that.
+
+**Prices & budget limit** (Cloud settings, option 5)
+
+| Setting | What it does |
+|---|---|
+| Budget per run | The most one run may cost, in US dollars. **Default $5.00.** `0` means no price limit (only the time limit applies). |
+| GPU prices | USD per GPU-hour for each GPU. The defaults are Modal's list prices from modal.com/pricing (19 December 2026): T4 0.54, L4 0.74, A10G 0.99, L40S 1.99, A100 2.19, A100-80GB 2.69, H100 4.29, H200 4.99, B200 7.49. **Prices change and plans or regions can differ, so check the site and edit them here.** A GPU with no price set cannot be used with a budget until you give it one. |
+| Other costs per hour | CPU and memory, on top of the GPUs. Default $0.15. |
+
+The program turns the budget into a run time: *budget ÷ (number of GPUs × GPU price + other costs)*. The shorter of that and your time limit is used, and it is shown before you confirm, with the most the run can cost. The prices are **your own settings used for an estimate**; Modal's bill is what counts. This is a limit enforced by this program, not by Modal: Modal's pricing page lists its own account-level budgets (*environment-level budgets*) only for the Team and Enterprise plans, and this program cannot set those for you.
+
+**Things to know**
+
+- **Your training text is uploaded to Modal's servers**, and Modal bills for the time a job runs (see <https://modal.com/pricing>).
+- The first run builds a cloud image with PyTorch, which takes a few minutes; later runs reuse it. Image building is not counted in the budget. The training log is shown live in your terminal.
+- It is one job that you start and wait for. If your connection drops or you press Ctrl+C the run stops, but everything finished so far is already saved here (see above).
+- The cloud run cannot ask you questions, so a missed early-stop target does not offer extra epochs; use sub-option 2 or option 1 again if you want more.
+- The program file itself is copied to the cloud, so the cloud always trains with exactly the version you are running.
+- Several cloud GPUs use the same `DataParallel` method as option 7, so use a big batch size (about 32 per GPU or more).
+- Only new training and resuming are offered in the cloud; fine-tuning, evaluation and chat run on your computer.
 
 ## 7. How it works
 
@@ -554,6 +616,8 @@ Everything lives in a **`saved_models`** folder inside the folder you started th
 | `<model>_loss_curve_session<N>.png` | the loss graph for session N |
 | `<model>_training_log.txt`, `<model>_qa_log.txt`, `<model>_metadata.json` | training and feedback logs |
 | `<model>_config.json` | remembered preferences, for example your question folder |
+| `compute_settings.json` | your option 7 choice (CPU / GPUs, precision, GPU batching) |
+| `cloud_settings.json` | your option 8 choice (cloud GPU type and count, time limit, precision, budget and prices) |
 | `<model>_score_<time>.txt` | report from 2-4 |
 | `<model>_val_<time>.txt`, `<model>_val_history.json` | reports and history from 2-5 |
 | `<model>_TEST_CERTIFICATE_<time>.txt` | certificate from 2-6 |
@@ -572,10 +636,13 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 
 ## 10. Using a GPU
 
-- The program uses an **NVIDIA GPU automatically** when your PyTorch build can see one. The start-up banner shows `Device: cuda` (GPU) or `Device: cpu`.
+- The program uses an **NVIDIA GPU automatically** when your PyTorch build can see one. The start-up banner shows the device in use (`GPU 0 - …` or `CPU`). Main menu **option 7** lets you pick a GPU, several GPUs, or the CPU.
 - If it says `cpu` on a GPU computer, you most likely have the CPU-only build of PyTorch. Reinstall from <https://pytorch.org/get-started/locally/> and choose a CUDA build. You can check with:
   `python -c "import torch; print(torch.cuda.is_available())"`
 - **Batch size matters.** The tiny default model keeps a GPU busy only with bigger batches. On a laptop RTX 3050 the GPU was about 1.5x faster than the CPU at batch size 32 and about 6x faster at batch size 256 (and 8–11x for a larger model). Try 64–256 when you train on a GPU. Larger batches mean fewer updates per epoch, so you may want to adjust the learning rate. Real training is a little slower than these figures because loading data also takes time.
+- **One GPU.** Training reads the loss once per epoch instead of after every batch, and the text is kept on the GPU (option 7, GPU batching), so a fast GPU is not left waiting for the CPU. TF32 maths is switched on for GPUs that have it. Optional **mixed precision** (option 7) can speed up larger models and batch sizes; for the default tiny model it makes little difference.
+- **Several GPUs** use PyTorch `DataParallel` in one process: each batch is split across the GPUs and the results are combined. This only pays off with a **big batch size, about 32 per GPU or more** (so 64+ for two GPUs); with the default batch size of 4 it is usually *slower* than one GPU, and the training banner warns you. The default model is also tiny, so a single GPU is often the best choice. The model is saved, loaded and used for generation as a normal single model, so files are unchanged.
+- Evaluation, generation and the feedback-learning options always run on the first GPU you selected.
 - Weight files are saved as CPU tensors, so a model trained on a GPU also loads on a computer without one.
 
 **Windows note: "Smart App Control".** On some Windows 11 PCs, Smart App Control blocks PyTorch's DLL files with the error *"An Application Control policy has blocked this file"* (WinError 4551). It can also start blocking days after a new PC is set up. See the troubleshooting table.
@@ -633,6 +700,13 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 
 ## 14. Version history
 
+### Version 11
+
+Changes from version 10. Everything else works as in version 10.
+
+- New main menu option 7: run training on the CPU, one GPU or several GPUs, with optional mixed precision and faster single-GPU training.
+- New main menu option 8: train (or resume training) on a cloud GPU at Modal. Every finished epoch is saved on your computer as it happens, and a price budget with an editable price table stops the run cleanly before the limit.
+
 ### Version 10
 
 - The `q` stop listener now shuts down when training ends.
@@ -644,4 +718,4 @@ To **back up or move a model**, copy `<model>.pt` and `<model>_tokenizer.json`. 
 - BPE models are rated on a character-level-equivalent perplexity.
 - The version number is shown in the menu banner.
 
-Model, backup and tokenizer files are the same format in versions 9 and 10.
+Model, backup and tokenizer files are the same format in versions 9, 10 and 11.
