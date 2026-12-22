@@ -2520,7 +2520,7 @@ def _stopkey_start(stop_event):
 # ============================================================================
 # GPU / COMPUTE SETTINGS  (CPU, one GPU, or several GPUs)
 # ============================================================================
-# Main-menu option 7 chooses where training runs.  The choice is saved in
+# Main-menu option 6 chooses where training runs.  The choice is saved in
 # saved_models/compute_settings.json and applies to everything that trains.
 #   auto   : the GPU with the most memory, or the CPU if there is none  (default)
 #   single : one GPU you pick
@@ -2767,7 +2767,7 @@ def _gpu_print_banner(cfg, batch_size):
     n = len(cfg['ids'])
     if n > 1 and batch_size and batch_size < 32 * n:
         print(f"⚠️  Batch size {batch_size} is small for {n} GPUs: each step copies the model to every "
-              f"GPU, so this can be SLOWER than one GPU. Try {32 * n}+ (or pick one GPU in option 7).")
+              f"GPU, so this can be SLOWER than one GPU. Try {32 * n}+ (or pick one GPU in option 6).")
     elif n == 1 and batch_size and batch_size < 32:
         print(f"ℹ️  Batch size {batch_size} leaves a GPU mostly idle; 64-256 is usually much faster.")
 
@@ -2787,7 +2787,7 @@ def _gpu_parse_ids(raw, devs):
 
 
 def _gpu_settings_menu(settings):
-    """Main-menu option 7.  Returns (settings, cfg) with the new choice saved and active."""
+    """Main-menu option 6.  Returns (settings, cfg) with the new choice saved and active."""
     devs = _gpu_devices()
     while True:
         cfg = _gpu_resolve(settings)
@@ -2917,7 +2917,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     scheduler = optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
     criterion = nn.CrossEntropyLoss()
 
-    # ── GPU / compute set-up (menu option 7; on the CPU every line below does nothing) ──
+    # ── GPU / compute set-up (menu option 6; on the CPU every line below does nothing) ──
     _gcfg      = _gpu_cfg_for(device)
     fwd_model  = _gpu_forward(model, _gcfg)         # the model itself, or an AMP / DataParallel wrapper
     train_loader = _gpu_fast_loader(train_loader, _gcfg)
@@ -3079,7 +3079,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                     session_type="training-paused"
                 )
             print(f"✓ Backup saved at epoch {epoch + 1}")
-            print(f"\n📌 To resume: use Option 8 or Option 1 → select '{model_name}' → choose Yes")
+            print(f"\n📌 To resume: use Option 1 → select '{model_name}' → choose Yes")
             should_pause = True
             break
             # ──────────────────────────────────────────────────────────
@@ -3103,7 +3103,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                         epoch + 1, safe_loss, TrainingStateManager.STATUS_PAUSED)
             except Exception as backup_err:
                 print(f"⚠️  Could not save backup: {backup_err}")
-            print(f"\n📌 Resume from epoch {epoch + 1}: use Option 8 or Option 1 → '{model_name}'")
+            print(f"\n📌 Resume from epoch {epoch + 1}: use Option 1 → '{model_name}'")
             import traceback
             print("\n── Full traceback ──")
             traceback.print_exc()
@@ -5499,6 +5499,44 @@ _conversational_registry = DatasetRegistry("conversational_dataset_registry.json
 _mcq_registry           = DatasetRegistry("mcq_dataset_registry.json")          # multiple-choice quiz files
 
 
+# ── "Same as last time": the datasets each FUNCTION used on its previous run ──────────
+# Training, fine-tuning, scoring and retraining share ONE saved list (dataset_registry.json),
+# so the last choice is remembered per FUNCTION (the label given to _load_training_data),
+# not per list.  Stored in saved_models/last_dataset_choice.json as
+#   {"training": [path, ...], "scoring": [path, ...], ...}
+_LASTCHOICE_PATH = Path("saved_models") / "last_dataset_choice.json"
+
+
+def _lastchoice_get(label: str, saved: list) -> list:
+    """Entries of *saved* that function *label* used on its previous run (same order).
+    Paths that were removed from the list or no longer exist are left out."""
+    try:
+        data  = json.loads(_LASTCHOICE_PATH.read_text(encoding='utf-8'))
+        paths = data.get(label) if isinstance(data, dict) else None
+    except Exception:
+        paths = None
+    if not isinstance(paths, list):
+        return []
+    by_path = {e['path']: e for e in saved}
+    return [by_path[p] for p in paths if isinstance(p, str) and p in by_path]
+
+
+def _lastchoice_set(label: str, sources: list):
+    """Remember which sources function *label* just used (a failure only prints a warning)."""
+    try:
+        try:
+            data = json.loads(_LASTCHOICE_PATH.read_text(encoding='utf-8'))
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        data[label] = list(dict.fromkeys(s['path'] for s in sources))
+        _LASTCHOICE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        _LASTCHOICE_PATH.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    except Exception as e:
+        print(f"⚠️  Could not remember this choice for next time: {e}")
+
+
 def _load_multiple_sources(sources: list[dict]) -> str:
     """
     Given a list of registry entries (or {'path':..., 'kind':...} dicts),
@@ -5554,6 +5592,7 @@ def _load_training_data(prompt_label="training"):
     Flow
     ────
     1. Show saved datasets for THIS purpose (if any) and ask the user which to use
+       (Enter repeats what THIS function used last time - saved_models/last_dataset_choice.json)
     2. Let the user add more paths on top (or instead) — new paths are saved
        to the same purpose-specific registry
     3. Combine everything and return (text, primary_source, type)
@@ -5576,6 +5615,7 @@ def _load_training_data(prompt_label="training"):
 
     saved = registry.valid_entries()
     chosen_sources: list[dict] = []
+    last  = _lastchoice_get(label_lower, saved)     # what THIS function used last time (may be empty)
 
     # ── Step 1: show saved paths and ask which to use ─────────────────────
     if saved:
@@ -5583,13 +5623,21 @@ def _load_training_data(prompt_label="training"):
         registry.display(saved)
         print()
         print("Options:")
+        if last:
+            names = [e.get('label') or Path(e['path']).name for e in last]
+            more  = f" +{len(names) - 3} more" if len(names) > 3 else ""
+            print(f"  Enter — same as last time: {', '.join(names[:3])}{more}")
         print("  a  — use ALL saved datasets")
         print("  numbers separated by spaces  — e.g. '1 3' to pick specific ones")
         print("  n  — skip saved datasets, add new paths only")
         print("  m  — manage saved datasets (add/remove)")
         sel = input("\nYour choice: ").strip().lower()
 
-        if sel == 'a':
+        if sel == '' and last:
+            chosen_sources = list(last)
+            print(f"✓ Using the same {len(chosen_sources)} dataset(s) as last time.")
+
+        elif sel == 'a':
             chosen_sources = list(saved)
             print(f"✓ Using all {len(chosen_sources)} saved dataset(s).")
 
@@ -5659,6 +5707,8 @@ def _load_training_data(prompt_label="training"):
     if not combined.strip():
         print("❌ No text loaded.")
         return None, None, None
+
+    _lastchoice_set(label_lower, chosen_sources)     # lets Enter repeat this choice next time
 
     # Primary source for session-state tracking (first chosen)
     primary      = chosen_sources[0]['path']
@@ -7145,7 +7195,7 @@ def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_na
 
 
 # ============================================================================
-# CLOUD TRAINING (Modal)  -  main-menu option 8
+# CLOUD TRAINING (Modal)  -  main-menu option 7
 # ============================================================================
 # Trains on a rented GPU in Modal (modal.com) instead of this computer.  The text and the
 # settings go up, training runs in the cloud with the same training code as a local run, and
@@ -7810,7 +7860,7 @@ def _cloud_settings_menu(settings):
 
 
 def _cloud_menu(model_manager):
-    """Main-menu option 8."""
+    """Main-menu option 7."""
     settings = _cloud_load_settings()
     while True:
         print("\n" + "="*60)
@@ -7846,7 +7896,7 @@ def _main_menu_session():
     print("🤖  TINY LLM — INTERACTIVE INTERFACE")
     print("="*60)
 
-    _gpu_settings = _gpu_load_settings()          # menu option 7 - saved in saved_models/compute_settings.json
+    _gpu_settings = _gpu_load_settings()          # menu option 6 - saved in saved_models/compute_settings.json
     _gpu_cfg      = _gpu_activate(_gpu_settings)
     device        = _gpu_cfg['device']
     print(f"Device: {_gpu_describe(_gpu_cfg)}\n")
@@ -7907,9 +7957,9 @@ def _main_menu_session():
         print("  3. Load and generate with existing model")
         print("  4. Export / Serve model for Ollama")
         print("  5. List saved models")
-        print("  6. Exit")
-        print("  7. GPU / compute settings")
-        print("  8. Cloud training (Modal)")
+        print("  6. GPU / compute settings")
+        print("  7. Cloud training (Modal)")
+        print("  8. Exit")
         choice = input("\nSelect option (1-8): ").strip()
 
         # ════════════════════════════════════════════════════════════════
@@ -8537,25 +8587,25 @@ def _main_menu_session():
             model_manager.list_models()
 
         # ════════════════════════════════════════════════════════════════
-        # OPTION 6 — EXIT
+        # OPTION 6 — GPU / COMPUTE SETTINGS
         # ════════════════════════════════════════════════════════════════
         elif choice == "6":
-            print("\nGoodbye! 👋")
-            break
-
-        # ════════════════════════════════════════════════════════════════
-        # OPTION 7 — GPU / COMPUTE SETTINGS
-        # ════════════════════════════════════════════════════════════════
-        elif choice == "7":
             _gpu_settings, _gpu_cfg = _gpu_settings_menu(_gpu_settings)
             device = _gpu_cfg['device']
             print(f"\nDevice: {_gpu_describe(_gpu_cfg)}")
 
         # ════════════════════════════════════════════════════════════════
-        # OPTION 8 — CLOUD TRAINING (MODAL)
+        # OPTION 7 — CLOUD TRAINING (MODAL)
+        # ════════════════════════════════════════════════════════════════
+        elif choice == "7":
+            _cloud_menu(model_manager)
+
+        # ════════════════════════════════════════════════════════════════
+        # OPTION 8 — EXIT
         # ════════════════════════════════════════════════════════════════
         elif choice == "8":
-            _cloud_menu(model_manager)
+            print("\nGoodbye! 👋")
+            break
 
         else:
             print("❌ Invalid option. Please select 1-8.")
@@ -8565,7 +8615,7 @@ def main_menu():
     """Run the interactive menu.
 
     An unexpected error inside an option no longer ends the program: its traceback is
-    printed (so it can be reported) and the menu starts again.  Ctrl+C, option 6 (Exit)
+    printed (so it can be reported) and the menu starts again.  Ctrl+C, option 8 (Exit)
     and a closed input stream still end the program, as before.
     """
     import traceback
