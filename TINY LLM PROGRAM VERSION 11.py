@@ -1953,7 +1953,8 @@ class ModelManager:
         }
         backup_path = self.model_dir / f"{model_name}_backup.pt"
         _atomic_torch_save(backup, backup_path)
-        print(f"  💾 Backup saved → {backup_path.name}  (epoch {epoch + 1}, loss {loss:.4f})")
+        loss_txt = "n/a" if loss is None else f"{loss:.4f}"   # None = no epoch finished yet
+        print(f"  💾 Backup saved → {backup_path.name}  (epoch {epoch + 1}, loss {loss_txt})")
 
     # Keep old name as alias so existing references don't break
     def save_checkpoint(self, model, optimizer, epoch, loss, model_name, scheduler=None):
@@ -1996,8 +1997,9 @@ class ModelManager:
             if weight_decay is not None:
                 _adamw_apply_weight_decay(optimizer, weight_decay)
             saved_at = backup.get('saved_at', 'unknown time')
+            loss_txt = "n/a" if backup['loss'] is None else f"{backup['loss']:.4f}"
             print(f"  ✓ Backup loaded: epoch {backup['epoch'] + 1}, "
-                  f"loss {backup['loss']:.4f}, saved at {saved_at}")
+                  f"loss {loss_txt}, saved at {saved_at}")
             return backup['epoch'], backup['loss']
         return 0, None
 
@@ -2706,13 +2708,6 @@ def _gpu_make_scaler(cfg):
         return torch.cuda.amp.GradScaler()
 
 
-def _gpu_loss_value(acc):
-    try:
-        return float(acc)
-    except Exception:
-        return 0.0
-
-
 class _GpuBatchLoader:
     """Stand-in for DataLoader(TextDataset) that keeps the whole token stream on the GPU.
 
@@ -2962,15 +2957,17 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             loaded_epoch, loaded_loss = model_manager.load_backup(
                 model, optimizer, model_name, scheduler=scheduler,
                 weight_decay=weight_decay)
-            if loaded_epoch > 0:
-                # load_backup already called scheduler.load_state_dict() so
-                # last_epoch is correctly restored — do NOT fast-forward again.
-                start_epoch = loaded_epoch + 1
-                scheduler_already_positioned = True
-                print(f"✓ Resumed from epoch {start_epoch}  "
-                      f"(LR={optimizer.param_groups[0]['lr']:.2e})")
-                if loaded_loss:
-                    print(f"  Previous loss: {loaded_loss:.4f}")
+            # The backup counts FINISHED epochs only (epoch -1 = none yet), so it
+            # decides where training restarts, and its loss stands until a new
+            # epoch finishes.  load_backup already restored the scheduler, so
+            # do NOT fast-forward again.
+            start_epoch = loaded_epoch + 1
+            scheduler_already_positioned = True
+            final_loss = loaded_loss
+            print(f"✓ Resumed from epoch {start_epoch}  "
+                  f"(LR={optimizer.param_groups[0]['lr']:.2e})")
+            if loaded_loss:
+                print(f"  Previous loss: {loaded_loss:.4f}")
 
     if not scheduler_already_positioned and start_epoch > 0:
         # No backup found (e.g., recursive extra-epoch call after a clean run).
@@ -3057,28 +3054,27 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
 
         except KeyboardInterrupt:
             # ── User pressed Ctrl+C ───────────────────────────────────
-            if _loss_acc is not None:
-                total_loss = _gpu_loss_value(_loss_acc)
-            safe_loss = total_loss / max(len(train_loader), 1)
+            # Only FINISHED epochs count.  The half-done one is trained again on
+            # resume, so backup, state and log keep the last finished epoch + loss.
             print(f"\n\n⏸️  Training interrupted (Ctrl+C) at epoch {epoch + 1}/{num_epochs}")
             print("💾 Saving backup…")
             if model_manager:
-                model_manager.save_backup(model, optimizer, epoch, safe_loss,
+                model_manager.save_backup(model, optimizer, epoch - 1, final_loss,
                                           model_name, scheduler=scheduler)
                 model_manager.save_model(model, model_name)
             if state_manager:
                 state_manager.update_progress(
-                    epoch + 1, safe_loss, TrainingStateManager.STATUS_PAUSED)
+                    epoch, final_loss, TrainingStateManager.STATUS_PAUSED)
             if logger:
                 logger.log_training_session(
-                    epochs=(epoch + 1) - start_epoch,
+                    epochs=epoch - start_epoch,
                     learning_rate=learning_rate,
                     batch_size=train_loader.batch_size,
                     initial_loss=initial_loss,
-                    final_loss=safe_loss,
+                    final_loss=final_loss,
                     session_type="training-paused"
                 )
-            print(f"✓ Backup saved at epoch {epoch + 1}")
+            print(f"✓ Backup saved: {epoch} epoch(s) finished, resume starts at epoch {epoch + 1}")
             print(f"\n📌 To resume: use Option 1 → select '{model_name}' → choose Yes")
             should_pause = True
             break
@@ -3086,21 +3082,19 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
 
         except Exception as crash_err:
             # ── Unexpected crash — save backup so nothing is lost ─────
-            if _loss_acc is not None:
-                total_loss = _gpu_loss_value(_loss_acc)
-            safe_loss = total_loss / max(len(train_loader), 1)
+            # Same rule as Ctrl+C: only finished epochs count.
             print(f"\n\n❌ TRAINING ERROR at epoch {epoch + 1}/{num_epochs}")
             print(f"   Error: {type(crash_err).__name__}: {crash_err}")
             print("\n💾 Saving emergency backup before exiting…")
             try:
                 if model_manager:
-                    model_manager.save_backup(model, optimizer, epoch, safe_loss,
+                    model_manager.save_backup(model, optimizer, epoch - 1, final_loss,
                                               model_name, scheduler=scheduler)
                     model_manager.save_model(model, model_name)
-                    print(f"✓ Emergency backup saved at epoch {epoch + 1}")
+                    print(f"✓ Emergency backup saved: {epoch} epoch(s) finished")
                 if state_manager:
                     state_manager.update_progress(
-                        epoch + 1, safe_loss, TrainingStateManager.STATUS_PAUSED)
+                        epoch, final_loss, TrainingStateManager.STATUS_PAUSED)
             except Exception as backup_err:
                 print(f"⚠️  Could not save backup: {backup_err}")
             print(f"\n📌 Resume from epoch {epoch + 1}: use Option 1 → '{model_name}'")
@@ -3152,6 +3146,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             early_stopped = True
             print(f"\n🎯 Early stopping triggered — target loss reached!")
             print(f"   Epoch {epoch + 1}  |  Loss {avg_loss:.4f} ≤ target {target_loss:.4f}")
+            scheduler.step()      # epoch finished: back up the schedule at the next one
             if model_manager:
                 model_manager.save_backup(model, optimizer, epoch, avg_loss,
                                               model_name, scheduler=scheduler)
@@ -3230,10 +3225,17 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
         # Save final model
         if model_manager:
             model_manager.save_model(model, model_name)
+            # Bring the resume backup up to the finished model.  Otherwise it stays at
+            # the last interval checkpoint, and a later resume would start from older
+            # weights and count fewer finished epochs than were really trained.
+            if (state_manager and not early_stopped and num_epochs > start_epoch
+                    and num_epochs % checkpoint_interval != 0):
+                model_manager.save_backup(model, optimizer, num_epochs - 1, final_loss,
+                                          model_name, scheduler=scheduler)
         
         # Log training session
         if logger:
-            actual_epochs_trained = (epoch + 1) - start_epoch if early_stopped else num_epochs - start_epoch
+            actual_epochs_trained = (epoch + 1) - start_epoch if early_stopped else max(0, num_epochs - start_epoch)
             session_type = "training-early-stopped" if early_stopped else "training"
             logger.log_training_session(
                 epochs=actual_epochs_trained,
@@ -4140,6 +4142,7 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
                     auto_advance = False
                 elif interrupt == "pause":
                     auto_advance = False
+                    question_index -= 1      # not asked yet: it stays next in line
                     print("✓ Switched to manual mode.")
                     continue
                 else:
@@ -6734,6 +6737,14 @@ def mcq_create_file():
     return resolved
 
 
+class _McqQuestion(tuple):
+    """(question, correct, [incorrect, ...]) that also remembers the file it came from."""
+    def __new__(cls, question, correct, incorrect, source):
+        item = super().__new__(cls, (question, correct, incorrect))
+        item.source = source
+        return item
+
+
 def mcq_load_questions(filename):
     """
     Load MCQ questions from a pipe-delimited file.
@@ -6749,7 +6760,7 @@ def mcq_load_questions(filename):
                     question  = parts[0]
                     correct   = parts[1]
                     incorrect = parts[2:]
-                    questions.append((question, correct, incorrect))
+                    questions.append(_McqQuestion(question, correct, incorrect, filename))
     except FileNotFoundError:
         print(f"⚠️ Could not find '{filename}'.\n")
     return questions
@@ -6784,18 +6795,19 @@ def mcq_add_question(filename):
         file.write(line + "\n")
 
     print(f"✅ Question saved to {filename}!\n")
-    return (question, correct, incorrect)
+    return _McqQuestion(question, correct, incorrect, filename)
 
 
-def mcq_delete_question(filename, questions):
-    """Interactively delete one question, rewrite filename, and return the updated list."""
+def mcq_delete_question(questions):
+    """Interactively delete one question from the file it came from; return the updated list."""
     if not questions:
         print("⚠️ No questions loaded yet. Please load a file first.\n")
         return questions
 
     print("\n--- Delete a question ---")
-    for i, (question, correct, incorrect) in enumerate(questions, 1):
-        print(f"{i}. {question}")
+    several = len({q.source for q in questions}) > 1
+    for i, q in enumerate(questions, 1):
+        print(f"{i}. {q[0]}" + (f"   [{Path(q.source).name}]" if several else ""))
 
     choice = input(f"Enter the number of the question to delete "
                    f"(1-{len(questions)}), or blank to cancel: ").strip()
@@ -6811,15 +6823,34 @@ def mcq_delete_question(filename, questions):
         print("⚠️ Invalid selection. Nothing deleted.\n")
         return questions
 
-    removed_question, removed_correct, removed_incorrect = questions.pop(index)
+    removed = questions[index]
+    removed_question, removed_correct, removed_incorrect = removed
+
+    # Take out just this question's line, in ITS OWN file.  Every other line (other
+    # questions, comments, blank lines) is written back exactly as it was.
+    try:
+        with open(removed.source, "r", encoding="utf-8", newline="") as file:
+            lines = file.readlines()
+    except (OSError, UnicodeDecodeError):
+        lines = []
+    for n, line in enumerate(lines):
+        parts = line.strip().split("|")
+        if len(parts) >= 3 and (parts[0], parts[1], parts[2:]) == tuple(removed):
+            del lines[n]
+            break
+    else:
+        print(f"⚠️ Could not find that question in {removed.source} (was the file changed?). "
+              f"Nothing deleted - reload it with option 1.\n")
+        return questions
+    if lines and not lines[-1].endswith(("\n", "\r")):
+        lines[-1] += "\n"                    # so a later Add starts on a new line
+    with open(removed.source, "w", encoding="utf-8", newline="") as file:
+        file.writelines(lines)
+
+    questions.pop(index)
     print(f"🗑️ Deleted \"{removed_question}\" along with its correct answer "
           f"({removed_correct}) and incorrect answers "
           f"({', '.join(removed_incorrect)}).\n")
-
-    with open(filename, "w", encoding="utf-8") as file:
-        for question, correct, incorrect in questions:
-            line = "|".join([question, correct] + incorrect)
-            file.write(line + "\n")
 
     return questions
 
@@ -6830,16 +6861,38 @@ def _parse_mcq_choice(raw_answer, options):
     answer refers to. Returns None if no confident match can be made.
 
     Checked in order of confidence:
-      1) "Option N" mentioned anywhere
-      2) A leading "N)" / "N." / "N:" pattern
-      3) Any standalone digit within the valid option range
-      4) A unique substring match against one option's own text
+      1) The first line of the reply is exactly one option's text
+      2) "Option N" mentioned anywhere
+      3) A leading "N)" / "N." / "N:" pattern
+      4) A numeric option's text quoted in the first line ("The answer is 4")
+      5) Any standalone digit within the valid option range
+      6) A unique match against one option's own text
          (covers models that echo the option text instead of its number)
+    An option's text comes before option numbers: in a maths quiz "4" means the
+    option that SAYS 4, wherever it happens to be listed.
     """
     text = (raw_answer or "").strip()
     if not text:
         return None
     n = len(options)
+
+    def _mcq_plain(s):
+        return s.strip(' \t.,;:!?"\'').lower()
+
+    def _mcq_quotes(opt, where):
+        opt = opt.strip()
+        if not any(c.isdigit() for c in opt):
+            return bool(opt) and opt.lower() in where.lower()
+        # A numeric option counts only as a whole value: "4" is not in "40" or "4.5",
+        # and "4)" is a list label.
+        return re.search(r'(?<![\w.\-/])' + re.escape(opt) + r'(?![\w)]|[.,/]\d)',
+                         where, re.IGNORECASE) is not None
+
+    first_line = text.split('\n', 1)[0]
+    exact = [i for i, opt in enumerate(options)
+             if _mcq_plain(opt) and _mcq_plain(opt) == _mcq_plain(first_line)]
+    if len(exact) == 1:
+        return exact[0]
 
     m = re.search(r'option\s*(\d+)', text, re.IGNORECASE)
     if m:
@@ -6853,15 +6906,18 @@ def _parse_mcq_choice(raw_answer, options):
         if 0 <= idx < n:
             return idx
 
+    quoted = [i for i, opt in enumerate(options)
+              if any(c.isdigit() for c in opt) and _mcq_quotes(opt, first_line)]
+    if quoted:
+        return quoted[0] if len(quoted) == 1 else None   # two values named: don't guess
+
     m = re.search(r'\b(\d+)\b', text)
     if m:
         idx = int(m.group(1)) - 1
         if 0 <= idx < n:
             return idx
 
-    text_lower = text.lower()
-    matches = [i for i, opt in enumerate(options)
-              if opt.strip() and opt.strip().lower() in text_lower]
+    matches = [i for i, opt in enumerate(options) if _mcq_quotes(opt, text)]
     if len(matches) == 1:
         return matches[0]
 
@@ -7042,12 +7098,13 @@ def run_mcq_quiz(model, tokenizer, device, model_manager, model_name):
             print(f"Current file(s): {', '.join(current_files)}  "
                   f"({len(questions)} question(s) loaded)")
             if len(current_files) > 1:
-                print(f"  ℹ️  Add/Delete (2/3) act on ONE active file: {Path(current_file).name}")
+                print(f"  ℹ️  Add (2) writes to {Path(current_file).name}; "
+                      f"Delete (3) edits the question's own file.")
         else:
             print("No file selected yet.")
         print("  1. Load / select question file(s)")
         print("  2. Add a question to current file")
-        print("  3. Delete a question from current file")
+        print("  3. Delete a question")
         print("  4. Create a new question file")
         print("  5. Run quiz — ask the LLM all loaded questions")
         print("  6. Back to fine-tuning menu")
@@ -7080,7 +7137,7 @@ def run_mcq_quiz(model, tokenizer, device, model_manager, model_name):
             if not current_file:
                 print("⚠️ No question file selected. Load one first.\n")
             else:
-                questions = mcq_delete_question(current_file, questions)
+                questions = mcq_delete_question(questions)
 
         elif mcq_choice == "4":
             new_file = mcq_create_file()
@@ -7170,6 +7227,11 @@ def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_na
         if load_now == 'y':
             training_text, data_source, data_type = _load_training_data("retraining")
             if training_text:
+                dataset      = TextDataset(training_text, tokenizer, seq_len=32)
+                if len(dataset) == 0:      # check before asking for batch size etc.
+                    print(f"❌ Training text is too short: it encodes to only {len(dataset.tokens)} "
+                          f"tokens (need at least 33). No retraining done.")
+                    return
                 try:
                     bs = max(1, int(input("Batch size (default 4): ").strip() or "4"))
                 except ValueError:
@@ -7178,7 +7240,6 @@ def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_na
                     new_lr = float(input(f"Learning rate (default {lr}): ").strip() or str(lr))
                 except ValueError:
                     new_lr = lr
-                dataset      = TextDataset(training_text, tokenizer, seq_len=32)
                 new_loader   = DataLoader(dataset, batch_size=bs, shuffle=True)
                 print(f"\n▶  Retraining for {extra_ep} epochs…")
                 train_model(
@@ -7528,17 +7589,54 @@ def _cloud_write_atomic(path, data):
     os.replace(part, path)
 
 
-def _cloud_apply_checkpoint(model_manager, model_name, item, tsm):
-    """Save one finished cloud epoch on this computer (weights, backup, loss log, state)."""
+def _cloud_save_file(path, data, warned=None, keep_copy=False):
+    """_cloud_write_atomic that never ends the run.  A file that cannot be written (the loss
+    CSV open in Excel, say) is reported - once per run when `warned` is given - and False is
+    returned.  keep_copy saves the new content beside it, when there is no later chance."""
+    try:
+        _cloud_write_atomic(path, data)
+        return True
+    except OSError as e:
+        try:
+            path.with_name(path.name + '.part').unlink(missing_ok=True)
+        except OSError:
+            pass
+        if warned is None or path.name not in warned:
+            print(f"   ⚠️  Could not write {path.name} ({type(e).__name__}) — is it open in another program?")
+            if warned is not None:
+                warned.add(path.name)
+        if keep_copy:
+            # .pt copies get an extra suffix so they do not show up as extra models
+            alt = (path.with_name(path.name + '.unsaved') if path.suffix == '.pt' else
+                   path.with_name(f"{path.stem}_unsaved_{datetime.now():%Y%m%d_%H%M%S}{path.suffix}"))
+            try:
+                alt.write_bytes(data)
+                print(f"      The new copy is in {alt.name} — rename it over {path.name} after closing that program.")
+            except OSError:
+                print("      A copy could not be saved either.")
+        return False
+
+
+def _cloud_apply_checkpoint(model_manager, model_name, item, tsm, warned=None):
+    """Save one finished cloud epoch on this computer (backup, weights, loss log, state).
+
+    A file that cannot be written does not stop the run: every epoch sends the whole file
+    again.  Returns True if this epoch's backup (what resume uses) is on disk."""
     d = model_manager.model_dir
+    saved = True
+    if item.get('backup'):                                  # first: the resume point
+        saved = _cloud_save_file(d / f"{model_name}_backup.pt", item['backup'], warned)
     if item.get('weights'):
-        _cloud_write_atomic(d / f"{model_name}.pt", item['weights'])
+        _cloud_save_file(d / f"{model_name}.pt", item['weights'], warned)
     if item.get('csv'):
-        _cloud_write_atomic(d / f"{model_name}_loss_history.csv", item['csv'])
-    if item.get('backup'):
-        _cloud_write_atomic(d / f"{model_name}_backup.pt", item['backup'])
-    tsm.update_progress(item['epoch'], item['loss'], TrainingStateManager.STATUS_IN_PROGRESS)
-    print(f"   ⬇️  Epoch {item['epoch']} saved on this computer  (loss {item['loss']:.4f})")
+        _cloud_save_file(d / f"{model_name}_loss_history.csv", item['csv'], warned)
+    if saved:
+        try:
+            tsm.update_progress(item['epoch'], item['loss'], TrainingStateManager.STATUS_IN_PROGRESS)
+        except OSError as e:
+            print(f"   ⚠️  Could not update the session file ({type(e).__name__}).")
+        print(f"   ⬇️  Epoch {item['epoch']} saved on this computer  (loss {item['loss']:.4f})")
+    return saved
 
 
 def _cloud_save_result(model_manager, model_name, result, tsm):
@@ -7551,8 +7649,8 @@ def _cloud_save_result(model_manager, model_name, result, tsm):
         if (safe != fname or not safe.startswith(model_name)
                 or safe.endswith('_train_state.json') or safe.endswith('_tokenizer.json')):
             continue                                  # only this model's own result files
-        _cloud_write_atomic(model_manager.model_dir / safe, data)
-        kept.append(safe)
+        if _cloud_save_file(model_manager.model_dir / safe, data, keep_copy=True):
+            kept.append(safe)
     st = result.get('state') or {}
     status = st.get('status') or (TrainingStateManager.STATUS_PAUSED if result.get('paused')
                                   else TrainingStateManager.STATUS_COMPLETE)
@@ -7579,18 +7677,30 @@ def _cloud_cost_note(settings, seconds):
     return f"  (about ${per_hour * seconds / 3600.0:.2f} by your price settings)"
 
 
-def _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer):
-    """Run the job; every epoch is saved here as it arrives; then report what happened."""
+def _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer, commit=None):
+    """Run the job; every epoch is saved here as it arrives; then report what happened.
+
+    A new run passes `commit`, which replaces this name's tokenizer and session files.  It
+    runs only once there is a finished epoch to save, so a run that fails earlier leaves
+    an existing model of the same name alone."""
     progress = {'epoch': payload['start_epoch'], 'loss': None, 'saved': 0, 'seconds': 0}
 
+    warned = set()                                    # files already reported as unwritable
+
     def _on_item(item):
+        nonlocal commit
         if item['epoch'] <= progress['epoch']:       # never let an older (restarted) run overwrite newer work
             return
-        _cloud_apply_checkpoint(model_manager, model_name, item, tsm)
-        progress.update(epoch=item['epoch'], loss=item['loss'], saved=progress['saved'] + 1,
-                        seconds=item.get('seconds', 0))
+        progress['seconds'] = item.get('seconds', 0)
+        if commit:                                   # first finished epoch: now the old files may go
+            commit()
+            commit = None
+        if _cloud_apply_checkpoint(model_manager, model_name, item, tsm, warned):
+            progress.update(epoch=item['epoch'], loss=item['loss'], saved=progress['saved'] + 1)
 
     result = _cloud_run(settings, payload, _on_item)
+    if commit and result and not (result.get('state') or {}).get('epochs_trained'):
+        result = None                                # a new run with no finished epoch: keep nothing
     if not result:
         if progress['saved']:
             tsm.update_progress(progress['epoch'], progress['loss'], TrainingStateManager.STATUS_PAUSED)
@@ -7601,6 +7711,8 @@ def _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer):
         else:
             print("\nNo epoch had finished yet, so nothing was saved; your earlier local files are unchanged.")
         return
+    if commit:                                       # e.g. target loss reached in epoch 1
+        commit()
     status = _cloud_save_result(model_manager, model_name, result, tsm)
     st = result.get('state') or {}
     cost = _cloud_cost_note(settings, result.get('seconds'))
@@ -7671,9 +7783,11 @@ def _cloud_train_new(model_manager, settings):
         print(f"❌ Training text is too short: it encodes to only {len(dataset.tokens)} "
               f"tokens (need at least 33). Use more text or a smaller BPE vocabulary.")
         return
-    import zlib
+    import zlib, tempfile
     text_z = zlib.compress(training_text.encode('utf-8'), 6)
-    if not _cloud_confirm(settings, lim, len(training_text), len(text_z) / 1e6):
+    hist_path = model_manager.model_dir / f"{model_name}_loss_history.csv"
+    if not _cloud_confirm(settings, lim, len(training_text), len(text_z) / 1e6,
+                          " + this name's loss history" if hist_path.exists() else ""):
         print("Cancelled - nothing was uploaded.")
         return
 
@@ -7684,18 +7798,36 @@ def _cloud_train_new(model_manager, settings):
              "target_loss": target_loss, "checkpoint_interval": 1, "last_loss": None,
              "status": TrainingStateManager.STATUS_IN_PROGRESS, "created_at": str(datetime.now()),
              "trained_in": "modal"}
-    tsm.save(state)
-    model_manager.register_model(model_name,
-        {"status": TrainingStateManager.STATUS_IN_PROGRESS, "epochs_trained": 0,
-         "num_epochs": epochs, "dataset_path": str(data_source), "last_loss": None})
-    tok_path = model_manager.save_tokenizer(tokenizer, model_name)
-    payload = {'model_name': model_name, 'text_z': text_z, 'tokenizer_json': Path(tok_path).read_bytes(),
+    # Nothing goes into saved_models yet: a model already using this name must survive a run
+    # that never finishes an epoch.  The upload uses a throw-away copy of the tokenizer.
+    with tempfile.TemporaryDirectory() as tmp:
+        tok_copy = Path(tmp) / "tokenizer.json"
+        tokenizer.save(str(tok_copy))
+        tok_bytes = tok_copy.read_bytes()
+
+    def _cloud_commit():
+        """Write this name's tokenizer (the bytes the cloud trains with) and session files."""
+        tok_path = model_manager.model_dir / f"{model_name}_tokenizer.json"
+        if _cloud_save_file(tok_path, tok_bytes, keep_copy=True):
+            print(f"✓ Tokenizer saved: {tok_path}")
+        try:
+            tsm.save(state)
+            model_manager.register_model(model_name,
+                {"status": TrainingStateManager.STATUS_IN_PROGRESS, "epochs_trained": 0,
+                 "num_epochs": epochs, "dataset_path": str(data_source), "last_loss": None})
+        except OSError as e:
+            print(f"   ⚠️  Could not write the session files ({type(e).__name__}).")
+
+    # The earlier loss history goes up with the job, so the cloud run adds a new session to it
+    # (as local training does) instead of starting the file and its graph numbers again.
+    seed = {hist_path.name: hist_path.read_bytes()} if hist_path.exists() else {}
+    payload = {'model_name': model_name, 'text_z': text_z, 'tokenizer_json': tok_bytes,
                'batch_size': batch_size, 'num_epochs': epochs, 'learning_rate': lr,
                'weight_decay': adamw_wd, 'target_loss': target_loss,
-               'start_epoch': 0, 'state': state, 'seed_files': {},
+               'start_epoch': 0, 'state': state, 'seed_files': seed,
                'compute': _cloud_compute_settings(settings),
                'hard_s': lim['hard_s'], 'soft_s': lim['soft_s']}
-    _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer)
+    _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer, commit=_cloud_commit)
 
 
 def _cloud_resume(model_manager, settings):
@@ -8085,7 +8217,19 @@ def _main_menu_session():
             start_epoch = 0
             if backup_path.exists():
                 if input(f"\n⚠  Backup found for '{model_name}'. Resume? (y/n): ").strip().lower() == 'y':
-                    start_epoch = 1
+                    # "Epochs" is the TOTAL, so a run that already reached it has nothing
+                    # left to train.  Say so and ask how many MORE, before writing anything.
+                    done = torch.load(backup_path, weights_only=False,
+                                      map_location='cpu')['epoch'] + 1
+                    if done >= epochs:
+                        print(f"\nℹ️  '{model_name}' has already finished {done} epoch(s) and you asked "
+                              f"for {epochs} in total,\n   so there is nothing left to train.")
+                        extra = input("How many MORE epochs? (Enter to cancel): ").strip()
+                        if not (extra.isdigit() and int(extra) > 0):
+                            print(f"Cancelled — '{model_name}' was left as it is.")
+                            continue
+                        epochs = done + int(extra)
+                    start_epoch = max(1, done)     # 1 or more makes train_model load the backup
                     # The backup was trained with the SAVED tokenizer.  Keep using it instead of
                     # the one just rebuilt (a different BPE vocab size would no longer fit the
                     # backup, and saving the new tokenizer would overwrite the old one).
