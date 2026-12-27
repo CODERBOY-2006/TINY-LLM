@@ -1,12 +1,3 @@
-"""
-Enhanced LLM Model with User Prompts and Model Persistence
-Features:
-- Save and load trained model weights
-- Interactive prompt input from user
-- Persistent storage of trained models
-- Training progress tracking
-"""
-
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -17,23 +8,13 @@ import os
 import json
 import re
 import random
-import base64
-import io
 import time
 from pathlib import Path
 from datetime import datetime
 import requests
-import urllib.parse
-from PIL import Image
-try:
-    import pytesseract
-except ImportError:
-    pytesseract = None
 
-
-# ============================================================================
 # CONFIGURATION AND PREFERENCE MANAGER
-# ============================================================================
+
 class ConfigManager:
     """Manages user preferences and configurations"""
     
@@ -86,20 +67,6 @@ class ConfigManager:
         if folder and Path(folder).exists():
             return folder
         return None
-    
-    def clear_question_folder(self):
-        """Clear question folder setting"""
-        self.config['use_question_folder'] = False
-        self.config['question_folder_path'] = None
-        self.save_config()
-    
-    def get_config_summary(self):
-        """Get configuration summary"""
-        return {
-            'using_question_folder': self.config['use_question_folder'],
-            'folder_path': self.config['question_folder_path'],
-            'questions_loaded': self.config['total_questions_loaded']
-        }
 
 
 class OllamaDataGenerator:
@@ -155,7 +122,7 @@ class OllamaDataGenerator:
         if user_context.strip():
             print(f"📋 Context: {user_context[:80]}{'…' if len(user_context) > 80 else ''}")
 
-        # ── Open log file IMMEDIATELY so it exists even if all calls fail ──
+        # Open log file IMMEDIATELY so it exists even if all calls fail
         log_fh = None
         if log_path:
             try:
@@ -204,7 +171,7 @@ class OllamaDataGenerator:
                 except Exception:
                     pass   # never let log I/O kill the generation loop
 
-        # ── Close log with summary footer ─────────────────────────────────
+        # Close log with summary footer
         if log_fh:
             try:
                 log_fh.write(
@@ -248,20 +215,6 @@ class OllamaDataGenerator:
 
 class QuestionFormatter:
     """Helps format questions with @ delimiters"""
-    
-    @staticmethod
-    def create_question_file(questions, output_file):
-        """Create a file with questions marked with @ delimiters"""
-        try:
-            with open(output_file, 'w', encoding='utf-8') as f:
-                for question in questions:
-                    f.write(f"@{question}@\n\n")
-            
-            return True
-        
-        except Exception as e:
-            print(f"❌ Error creating file: {e}")
-            return False
     
     @staticmethod
     def validate_question_file(file_path):
@@ -319,19 +272,6 @@ class QuestionFormatter:
         return questions
     
     @staticmethod
-    def generate_question_from_text(text):
-        """Convert text passage to a question"""
-        # Take first sentence or clause as base
-        sentences = text.split('.')
-        if sentences and len(sentences[0]) > 0:
-            base = sentences[0].strip()
-            # Make it into a question style
-            if not base.endswith('?'):
-                return f"Tell me about: {base.lower()}?"
-            return base
-        return text
-    
-    @staticmethod
     def validate_folder(folder_path):
         """Check if folder has valid question files"""
         folder = Path(folder_path)
@@ -349,9 +289,8 @@ class QuestionFormatter:
         
         return True, f"Found {len(text_files)} text file(s)"
 
-# ============================================================================
 # OLLAMA INTEGRATION
-# ============================================================================
+
 class OllamaValidator:
     """Validates generated text using local Ollama server"""
     
@@ -386,6 +325,7 @@ class OllamaValidator:
             return
 
         # Parse JSON — handle both old and new Ollama API shapes
+
         try:
             data = response.json()
         except Exception as e:
@@ -395,6 +335,7 @@ class OllamaValidator:
 
         # Ollama ≥ 0.1.14 uses {"models": [...]}
         # Older builds used {"models": [...]} too but the list items differ
+
         raw_models = data.get('models', [])
 
         models = []
@@ -439,6 +380,7 @@ class OllamaValidator:
                 return False
 
             # Numeric selection
+
             if choice.isdigit():
                 idx = int(choice) - 1
                 if 0 <= idx < len(self.available_models):
@@ -451,12 +393,14 @@ class OllamaValidator:
 
             # Typed model name — accept if it's in the list or if Ollama
             # confirms it exists (handles edge cases where the list lags)
+
             if choice in self.available_models:
                 self.model = choice
                 print(f"✓ Selected Ollama model: {self.model}")
                 return True
 
             # Try a quick verify call to Ollama
+
             try:
                 r = requests.post(
                     f"{self.ollama_url}/api/generate",
@@ -473,38 +417,6 @@ class OllamaValidator:
                           f"Available: {', '.join(self.available_models)}")
             except Exception as e:
                 print(f"❌ Could not verify model '{choice}': {e}")
-    
-    def validate_text(self, generated_text, original_prompt=""):
-        """Use Ollama to validate and score generated text"""
-        if not self.available or not self.model:
-            return None
-
-        try:
-            validation_prompt = (
-                f"Evaluate this generated text for coherence, grammar, and relevance.\n"
-                f"Original prompt: {original_prompt}\n"
-                f"Generated text: {generated_text}\n\n"
-                f"Provide a brief assessment (1-2 sentences) and a score from 1-10.\n"
-                f"Format: [SCORE: X/10] Assessment here."
-            )
-            response = requests.post(
-                f"{self.ollama_url}/api/generate",
-                json={
-                    "model": self.model,
-                    "prompt": validation_prompt,
-                    "stream": False,
-                    "temperature": 0.3
-                },
-                timeout=30
-            )
-            if response.status_code == 200:
-                result = response.json()
-                return result.get('response', '')
-            else:
-                return None
-        except Exception as e:
-            print(f"⚠ Validation error: {e}")
-            return None
 
     def ask_question(self, question: str, context: str = "",
                      timeout: int = 120, max_retries: int = 3,
@@ -522,6 +434,7 @@ class OllamaValidator:
 
         Returns the answer string, or None on failure.
         """
+
         if not self.available or not self.model:
             return None
 
@@ -579,10 +492,9 @@ class OllamaValidator:
 
         return None
 
+    
+# FEEDBACK AND SELF-IMPROVEMENT SYSTEM (would be removed in version 12)
 
-# ============================================================================
-# FEEDBACK AND SELF-IMPROVEMENT SYSTEM
-# ============================================================================
 class FeedbackCollector:
     """Collects and manages feedback for model improvement"""
     
@@ -637,15 +549,14 @@ class FeedbackCollector:
             training_text += f"Q: {item['question']}\nA: {item['answer']}\n\n"
         return training_text
 
-
-# ============================================================================
 # EVALUATION-REPLY PARSING  (turns Ollama's judge reply into a score)
-# ============================================================================
+
 # Ollama answers in many shapes: JSON, "SCORE: 8/10", "[SCORE: 8/10] ...",
 # "**Score:** 8 out of 10", <think> blocks, ...  The parser accepts all of these and
 # returns score=None when the reply holds no usable 0-10 score.  It never guesses a
 # default: a made-up 5.0 used to count as a LOW score (and could even trigger
 # automatic retraining in _score_model_on_questions).
+
 _EVALSCORE_JSON_RULE = (
     'Respond with ONLY a JSON object in exactly this form, nothing else:\n'
     '{"score": <number from 1 to 10>, "comment": "<one short sentence on what to improve>"}'
@@ -662,7 +573,6 @@ _EVALSCORE_FRACTION = re.compile(r"(?<![\d.\-])(\d+(?:\.\d+)?)\s*(?:/|out\s+of)\
 _EVALSCORE_COMMENT  = re.compile(r"\b(?:comment|feedback|reason|explanation|assessment)s?\b\s*[*_]*\s*:[\s*_\]\)]*(.+)",
                                  re.IGNORECASE | re.DOTALL)
 
-
 def _evalscore_value(num, den=None):
     """num/den rescaled to 0-10 (den defaults to 10); None when out of range."""
     try:
@@ -672,7 +582,6 @@ def _evalscore_value(num, den=None):
     except (TypeError, ValueError, ZeroDivisionError):
         return None
     return value if 0.0 <= value <= 10.0 else None
-
 
 def _evalscore_from_json(text):
     """(score, comment) from a JSON object inside *text*; (None, "") if there is none."""
@@ -710,7 +619,6 @@ def _evalscore_from_json(text):
         return score, comment
     return None, ""
 
-
 def _evalscore_from_text(text):
     """(score, text_after_the_score) from free text; (None, "") if no usable score."""
     for pattern in (_EVALSCORE_OVERALL, _EVALSCORE_KEYED):
@@ -724,7 +632,6 @@ def _evalscore_from_text(text):
     if len(fractions) == 1:
         return _evalscore_value(fractions[0].group(1)), text[fractions[0].end():]
     return None, ""
-
 
 def _evalscore_parse_reply(reply):
     """Parse an Ollama judge reply into (score, comment).
@@ -743,7 +650,6 @@ def _evalscore_parse_reply(reply):
             labelled = _EVALSCORE_COMMENT.search(text)
             comment = labelled.group(1) if labelled else re.sub(r"^[\W_]+", "", rest)
     return score, " ".join(comment.split())[:300]
-
 
 class SelfImprovingEvaluator:
     """Evaluates answers using Ollama and provides improvement suggestions"""
@@ -786,9 +692,11 @@ Provide:
 {_EVALSCORE_JSON_RULE}"""
 
         try:
+            
             # Attempt 1: the prompt goes to the model as-is (no wrapper prompt), in JSON
             # mode and at a low temperature (Ollama only honours "temperature" inside its
             # "options" field, not at the top level of the request).
+            
             reply = self.validator.ask_question(
                 evaluation_prompt, timeout=120, max_retries=2,
                 options={"temperature": 0.1}, fmt="json")
@@ -798,6 +706,7 @@ Provide:
 
             # Attempt 2 - only when a reply arrived but held no usable score: a shorter,
             # stricter plain-text request.
+
             if score is None:
                 retry_prompt = (
                     "Rate how good this answer is for the question, from 1 (very poor) "
@@ -822,10 +731,8 @@ Provide:
             print(f"❌ Evaluation error: {e}")
             return None, None
 
-
-# ============================================================================
 # TRAINING AND Q&A LOGGER
-# ============================================================================
+
 class TrainingLogger:
     """Logs Q&A interactions, scores, and training history"""
     
@@ -946,10 +853,6 @@ Total Epochs (Cumulative): {self.metadata['total_epochs_trained']}
         except Exception as e:
             print(f"⚠️  Error logging training: {e}")
     
-    def get_total_epochs(self):
-        """Get total epochs trained"""
-        return self.metadata['total_epochs_trained']
-    
     def get_statistics(self):
         """Get logging statistics"""
         return {
@@ -972,19 +875,12 @@ Total Epochs (Cumulative): {self.metadata['total_epochs_trained']}
         print(f"Last Updated: {stats['last_updated']}")
         print("="*60)
     
-    def save_question_folder(self, folder_path):
-        """Save the question folder path to metadata"""
-        self.metadata['question_folder'] = str(folder_path)
-        self.save_metadata()
-    
     def get_question_folder(self):
         """Get the saved question folder path"""
         return self.metadata.get('question_folder', None)
 
-
-# ============================================================================
 # QUESTION LOADER FOR AUTOMATED EVALUATION
-# ============================================================================
+
 class QuestionLoader:
     """Load questions from folders/files for automated evaluation"""
     
@@ -1041,14 +937,12 @@ class QuestionLoader:
             return []
         
         all_questions = []
-        file_count = 0
         
         # Load from all text files in folder
         for file_path in sorted(folder_path.glob('**/*.txt')):
             questions = QuestionLoader.extract_questions_from_file(file_path)
             if questions:
                 all_questions.extend(questions)
-                file_count += 1
                 print(f"  ✓ {file_path.name}: {len(questions)} questions")
         
         # Also try markdown files
@@ -1056,7 +950,6 @@ class QuestionLoader:
             questions = QuestionLoader.extract_questions_from_file(file_path)
             if questions:
                 all_questions.extend(questions)
-                file_count += 1
                 print(f"  ✓ {file_path.name}: {len(questions)} questions")
         
         return all_questions
@@ -1075,272 +968,6 @@ class QuestionLoader:
         if not text_files:
             return False, "No .txt or .md files found in folder"
         return True, f"Found {len(text_files)} text file(s)"
-
-
-# ============================================================================
-# OLLAMA TEACHER MODEL FOR SYNTHETIC DATA GENERATION
-# ============================================================================
-class OllamaTeacher:
-    """Use Ollama models to generate training data for your LLM"""
-    
-    def __init__(self):
-        self.validator = OllamaValidator()
-        self.selected_model = None
-    
-    def get_available_models(self):
-        """Get list of available Ollama models"""
-        if not self.validator.available or not self.validator.available_models:
-            return []
-        return self.validator.available_models
-    
-    def select_model(self):
-        """Let user select an Ollama model as teacher"""
-        models = self.get_available_models()
-        
-        if not models:
-            print("❌ No Ollama models available")
-            return False
-        
-        print("\n" + "="*60)
-        print("AVAILABLE OLLAMA MODELS (Teacher Models)")
-        print("="*60)
-        
-        for i, model in enumerate(models, 1):
-            print(f"  {i}. {model}")
-        
-        while True:
-            try:
-                choice = input("\nSelect model number (or 'skip'): ").strip()
-                
-                if choice.lower() == 'skip':
-                    return False
-                
-                choice_idx = int(choice) - 1
-                if 0 <= choice_idx < len(models):
-                    self.selected_model = models[choice_idx]
-                    print(f"✓ Selected teacher model: {self.selected_model}")
-                    return True
-                else:
-                    print("❌ Invalid selection")
-            except ValueError:
-                print("❌ Please enter a valid number")
-    
-    def read_questions_from_file(self, file_path):
-        """Read questions delimited by @ symbol"""
-        questions = []
-        
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-            
-            # Split by @ to get questions
-            parts = content.split('@')
-            
-            for part in parts:
-                question = part.strip()
-                if question and len(question) > 0:
-                    questions.append(question)
-            
-            return questions
-        except Exception as e:
-            print(f"❌ Error reading file: {e}")
-            return []
-    
-    def generate_response(self, question, temperature=0.5, system_context=""):
-        """Generate response from Ollama teacher model"""
-        if not self.selected_model:
-            return None
-        
-        try:
-            # Prepend system context if provided
-            if system_context and system_context.strip():
-                prompt = f"[CONTEXT FOR THIS RESPONSE]\n{system_context.strip()}\n\n{question}"
-            else:
-                prompt = f"{question}"
-            
-            response = requests.post(
-                f"{self.validator.ollama_url}/api/generate",
-                json={
-                    "model": self.selected_model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "temperature": temperature
-                },
-                timeout=60
-            )
-            
-            if response.status_code == 200:
-                result = response.json()
-                return result.get('response', '').strip()
-            return None
-        except Exception as e:
-            print(f"⚠️  Error generating response: {e}")
-            return None
-    
-    def generate_training_data(self, questions, temperature=0.5, show_progress=True,
-                               system_context=""):
-        """Generate training data from questions using teacher model.
-        
-        system_context: optional instruction block prepended to every prompt,
-                        e.g. 'Answer as a pirate' or 'Focus on brief factual answers'.
-        """
-        training_data = ""
-        successful = 0
-        failed = 0
-        
-        print(f"\n🤖 Generating training data from {len(questions)} questions...")
-        print(f"📚 Teacher model: {self.selected_model}")
-        if system_context.strip():
-            print(f"📋 Context: {system_context[:80]}{'…' if len(system_context) > 80 else ''}")
-        print()
-        
-        for i, question in enumerate(questions, 1):
-            if show_progress:
-                print(f"[{i}/{len(questions)}] Q: {question[:60]}...", end=" ", flush=True)
-            
-            response = self.generate_response(question, temperature=temperature,
-                                              system_context=system_context)
-            
-            if response:
-                training_data += f"Q: {question}\nA: {response}\n\n"
-                successful += 1
-                if show_progress:
-                    print("✓")
-            else:
-                failed += 1
-                if show_progress:
-                    print("❌")
-        
-        print("\n" + "="*60)
-        print(f"✓ Generated {successful}/{len(questions)} Q&A pairs")
-        if failed > 0:
-            print(f"❌ Failed: {failed} questions")
-        print("="*60)
-        
-        return training_data, successful, failed
-
-
-# ============================================================================
-# FILE PROCESSOR
-# ============================================================================
-class FileProcessor:
-    """Handles loading and processing various file types (images, text, PDF, etc.)"""
-
-    @staticmethod
-    def load_image_as_text(image_path):
-        """Load image and extract text using OCR or description"""
-        try:
-            img = Image.open(image_path)
-            
-            # Try to use pytesseract if available
-            try:
-                if pytesseract is not None:
-                    text = pytesseract.image_to_string(img)
-                    if text.strip():
-                        return f"[Image OCR from {Path(image_path).name}]\n{text}"
-            except Exception:
-                pass
-            
-            # Fallback: return image info
-            img_info = f"[Image: {Path(image_path).name}]\n"
-            img_info += f"Format: {img.format}, Size: {img.size}, Mode: {img.mode}\n"
-            img_info += "(Note: Full OCR requires: pip install pytesseract)\n"
-            return img_info
-            
-        except Exception as e:
-            return f"[Error loading image {Path(image_path).name}]: {e}"
-    
-    @staticmethod
-    def load_text_file(file_path):
-        """Load text file content"""
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-            return f"[Text from {Path(file_path).name}]\n{content}\n"
-        except Exception as e:
-            return f"[Error loading {Path(file_path).name}]: {e}"
-    
-    @staticmethod
-    def load_markdown_file(file_path):
-        """Load markdown file content"""
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-            return f"[Markdown from {Path(file_path).name}]\n{content}\n"
-        except Exception as e:
-            return f"[Error loading {Path(file_path).name}]: {e}"
-    
-    @staticmethod
-    def load_file(file_path):
-        """Auto-detect and load any supported file type"""
-        file_path = Path(file_path)
-        
-        if not file_path.exists():
-            return f"[Error: File not found: {file_path}]"
-        
-        # Image files
-        if file_path.suffix.lower() in ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp']:
-            return FileProcessor.load_image_as_text(str(file_path))
-        
-        # PDF files
-        elif file_path.suffix.lower() == '.pdf':
-            try:
-                import PyPDF2
-                text = ""
-                with open(file_path, 'rb') as f:
-                    reader = PyPDF2.PdfReader(f)
-                    for page_num, page in enumerate(reader.pages, 1):
-                        text += f"[Page {page_num}]\n{page.extract_text()}\n"
-                return f"[PDF from {file_path.name}]\n{text}\n"
-            except ImportError:
-                return f"[PDF from {file_path.name}]\n(Note: Install PyPDF2 with: pip install PyPDF2)\n"
-            except Exception as e:
-                return f"[Error reading PDF {file_path.name}]: {e}\n"
-        
-        # Text files
-        elif file_path.suffix.lower() in ['.txt', '.log']:
-            return FileProcessor.load_text_file(str(file_path))
-        
-        # Markdown files
-        elif file_path.suffix.lower() in ['.md', '.markdown']:
-            return FileProcessor.load_markdown_file(str(file_path))
-        
-        # JSON files
-        elif file_path.suffix.lower() == '.json':
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = json.dumps(json.load(f), indent=2)
-                return f"[JSON from {file_path.name}]\n{content}\n"
-            except Exception as e:
-                return f"[Error loading {file_path.name}]: {e}"
-        
-        # CSV files
-        elif file_path.suffix.lower() == '.csv':
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                return f"[CSV from {file_path.name}]\n{content}\n"
-            except Exception as e:
-                return f"[Error loading {file_path.name}]: {e}"
-        
-        else:
-            # Try to read as text
-            try:
-                with open(file_path, 'r', encoding='utf-8') as f:
-                    content = f.read()
-                return f"[File from {file_path.name}]\n{content}\n"
-            except:
-                return f"[Cannot read file: {file_path.name}] (binary or unsupported format)"
-    
-    @staticmethod
-    def load_multiple_files(file_paths):
-        """Load multiple files and combine their content"""
-        combined_context = ""
-        for file_path in file_paths:
-            content = FileProcessor.load_file(file_path)
-            combined_context += content + "\n"
-        
-        return combined_context
 
 
 class PositionalEncoding(nn.Module):
@@ -1379,10 +1006,8 @@ class PositionalEncoding(nn.Module):
             pe = self.pe
         return x + pe[:, :seq_len, :]
 
-
-# ============================================================================
 # SELF-ATTENTION MECHANISM
-# ============================================================================
+
 class SelfAttention(nn.Module):
     def __init__(self, d_model, num_heads=4):
         super().__init__()
@@ -1412,6 +1037,7 @@ class SelfAttention(nn.Module):
         # Causal mask: position t may only attend to positions <= t.  Without
         # it every position can read the very token it is being trained to
         # predict, so the loss collapses without the model learning language.
+
         causal_mask = torch.triu(
             torch.ones(seq_len, seq_len, device=x.device), diagonal=1).bool()
         scores = scores.masked_fill(causal_mask, float('-inf'))
@@ -1424,10 +1050,8 @@ class SelfAttention(nn.Module):
         output = self.linear_out(context)
         return output
 
-
-# ============================================================================
 # FEEDFORWARD NETWORK
-# ============================================================================
+
 class FeedForward(nn.Module):
     def __init__(self, d_model, d_ff=2048):
         super().__init__()
@@ -1438,10 +1062,8 @@ class FeedForward(nn.Module):
     def forward(self, x):
         return self.fc2(self.relu(self.fc1(x)))
 
-
-# ============================================================================
 # TRANSFORMER BLOCK
-# ============================================================================
+
 class TransformerBlock(nn.Module):
     def __init__(self, d_model, num_heads=4, d_ff=512, dropout=0.1):
         super().__init__()
@@ -1458,10 +1080,8 @@ class TransformerBlock(nn.Module):
         x = self.norm2(x + self.dropout(ff_out))
         return x
 
-
-# ============================================================================
 # SIMPLE LLM MODEL
-# ============================================================================
+
 class SimpleLLM(nn.Module):
     def __init__(self, vocab_size, d_model=128, num_blocks=2, num_heads=4, 
                  max_len=100, dropout=0.1):
@@ -1486,10 +1106,8 @@ class SimpleLLM(nn.Module):
         logits = self.output(x)
         return logits
 
-
-# ============================================================================
 # CHARACTER TOKENIZER
-# ============================================================================
+
 class CharTokenizer:
     def __init__(self, text):
         self.chars = sorted(list(set(text)))
@@ -1568,6 +1186,7 @@ class CharTokenizer:
         # Files written by BPETokenizer.save() are marked "type": "bpe".  Hand
         # them to BPETokenizer so every CharTokenizer.load(...) call (including
         # exported serve.py scripts) works with either kind of tokenizer file.
+
         if data.get('type') == 'bpe':
             return BPETokenizer._from_dict(data)
 
@@ -1578,10 +1197,8 @@ class CharTokenizer:
         tokenizer.idx_to_char = {int(k): v for k, v in data['idx_to_char'].items()}
         return tokenizer
 
-
-# ============================================================================
 # BYTE-PAIR-ENCODING (BPE) TOKENIZER
-# ============================================================================
+
 class BPETokenizer:
     """Byte-level BPE tokenizer (the same scheme GPT-2 uses).
 
@@ -1599,6 +1216,7 @@ class BPETokenizer:
     # runs and whitespace each become their own chunk, and merges never cross
     # a chunk boundary.  Every character matches exactly one alternative, so
     # joining the chunks always reproduces the original text.
+
     _PATTERN = re.compile(
         r"'(?:[sdmt]|ll|ve|re)| ?[^\W\d_]+| ?\d+| ?(?:[^\s\w]|_)+|\s+(?!\S)|\s+")
     _CUT = re.compile(r"(?<=\S)\s")   # a spot that is always a chunk boundary
@@ -1612,7 +1230,8 @@ class BPETokenizer:
         self._rebuild()
         self._train(text, int(vocab_size), verbose)
 
-    # ── Lookup tables ────────────────────────────────────────────────────
+    # Lookup tables
+
     def _rebuild(self):
         """Recompute every lookup table from self.merges."""
         self.vocab_size = 256 + len(self.merges)
@@ -1623,7 +1242,8 @@ class BPETokenizer:
         self._vocab = vocab
         self._cache = {}
 
-    # ── Pre-tokenisation ─────────────────────────────────────────────────
+    # Pre-tokenisation
+    
     def _chunks(self, text):
         """Yield lists of pre-tokenised chunks, one list per ~1M-char block.
 
@@ -1643,7 +1263,8 @@ class BPETokenizer:
             yield self._PATTERN.findall(text, pos, end)
             pos = end
 
-    # ── Training ─────────────────────────────────────────────────────────
+    # Training
+
     def _train(self, text, vocab_size, verbose):
         import heapq
         from collections import Counter
@@ -1655,6 +1276,7 @@ class BPETokenizer:
 
         # Work on unique chunks weighted by frequency (far faster than
         # walking the whole corpus for every merge).
+
         words = [list(c.encode('utf-8', 'replace')) for c in counts]
         freqs = list(counts.values())
 
@@ -1672,6 +1294,7 @@ class BPETokenizer:
 
         # Max-heap (via negative counts) with lazy invalidation.  Ties go to
         # the numerically smallest pair, so training is fully deterministic.
+
         heap = [(-c, p) for p, c in pair_counts.items()]
         heapq.heapify(heap)
 
@@ -1746,7 +1369,8 @@ class BPETokenizer:
                   f"(256 bytes + {len(merges)} merges) | "
                   f"{ratio:.2f} chars/token{note}")
 
-    # ── Encode / decode ──────────────────────────────────────────────────
+    # Encode / decode
+
     def _encode_chunk(self, chunk):
         hit = self._cache.get(chunk)
         if hit is not None:
@@ -1805,7 +1429,8 @@ class BPETokenizer:
         removed.  Kept so callers written for CharTokenizer still work."""
         return text
 
-    # ── Persistence ──────────────────────────────────────────────────────
+    # Persistence
+
     def save(self, path):
         """Save tokenizer for later use"""
         data = {
@@ -1831,10 +1456,8 @@ class BPETokenizer:
             data = json.load(f)
         return cls._from_dict(data)
 
-
-# ============================================================================
 # DATASET
-# ============================================================================
+
 class TextDataset(Dataset):
     def __init__(self, text, tokenizer, seq_len=32):
         self.tokens = tokenizer.encode(text)
@@ -1848,18 +1471,14 @@ class TextDataset(Dataset):
         y = torch.tensor(self.tokens[idx + 1:idx + self.seq_len + 1], dtype=torch.long)
         return x, y
 
-
-# ============================================================================
 # MODEL MANAGER (Save/Load)
-# ============================================================================
+
 def _portable_state_dict(model):
     """Weights as CPU tensors, so the saved file loads on any machine - with or without a GPU."""
     return {k: v.detach().cpu() for k, v in model.state_dict().items()}
 
-
-# ============================================================================
 # SAFE SAVING  (atomic writes + "never silently replace an existing model")
-# ============================================================================
+
 def _atomic_torch_save(obj, path):
     """torch.save() that cannot leave a half-written file behind.
 
@@ -1891,7 +1510,6 @@ def _atomic_torch_save(obj, path):
         except OSError:
             pass
         raise
-
 
 def _overwrite_existing_files(model_manager, model_name):
     """Files a NEW training run under *model_name* would replace (only those that exist)."""
@@ -1956,10 +1574,6 @@ class ModelManager:
         loss_txt = "n/a" if loss is None else f"{loss:.4f}"   # None = no epoch finished yet
         print(f"  💾 Backup saved → {backup_path.name}  (epoch {epoch + 1}, loss {loss_txt})")
 
-    # Keep old name as alias so existing references don't break
-    def save_checkpoint(self, model, optimizer, epoch, loss, model_name, scheduler=None):
-        return self.save_backup(model, optimizer, epoch, loss, model_name, scheduler)
-
     def load_backup(self, model, optimizer, model_name, scheduler=None, weight_decay=None):
         """Load the latest backup for this model.
 
@@ -1974,24 +1588,30 @@ class ModelManager:
             try:
                 optimizer.load_state_dict(backup['optimizer_state'])
             except (ValueError, KeyError):
+
                 # Backups written before AdamW hold ONE Adam param group; AdamW uses two
                 # (decay / no-decay), so the old running averages cannot be mapped over.
                 # Weights and the LR schedule are still restored; only momentum restarts.
+                
                 optimizer_reset = True
                 print("  ℹ️  Older Adam optimizer state in backup — AdamW momentum restarts "
                       "(weights and LR schedule restored).")
             if scheduler is not None and backup.get('scheduler_state') is not None:
                 sched_state = dict(backup['scheduler_state'])
+                
                 # The schedule keeps one LR per param group. An old Adam backup has one
                 # group, AdamW has two — copy the value to every group so the scheduler's
                 # per-group lists line up (otherwise its next step() fails).
+                
                 for _key in ('base_lrs', '_last_lr'):
                     _vals = sched_state.get(_key)
                     if _vals and len(_vals) != len(optimizer.param_groups):
                         sched_state[_key] = [_vals[0]] * len(optimizer.param_groups)
                 scheduler.load_state_dict(sched_state)
                 if optimizer_reset:
+
                     # The optimizer's own LR was not restored — take it from the scheduler.
+                    
                     for _grp, _lr in zip(optimizer.param_groups, scheduler.get_last_lr()):
                         _grp['lr'] = _lr
             if weight_decay is not None:
@@ -2003,9 +1623,33 @@ class ModelManager:
             return backup['epoch'], backup['loss']
         return 0, None
 
-    # Keep old name as alias
-    def load_checkpoint(self, model, optimizer, model_name, scheduler=None):
-        return self.load_backup(model, optimizer, model_name, scheduler)
+    # Resume backup after fine-tuning
+    # Fine-tuning changes the weights, so the backup that "Resume" loads has to change
+    # with them.  The optimizer and learning-rate settings stay the main run's.
+
+    def ftbackup_read(self, model_name):
+        """The resume backup as it is now, or None if the model has none."""
+        backup_path = self.model_dir / f"{model_name}_backup.pt"
+        if not backup_path.exists():
+            return None
+        return torch.load(backup_path, weights_only=False, map_location='cpu')
+
+    def ftbackup_write(self, model, model_name, base, epochs=0, loss=None):
+        """Save *base* again with the current weights and *epochs* more finished epochs."""
+        backup = dict(base, model_state=_portable_state_dict(model),
+                      epoch=base['epoch'] + epochs, saved_at=str(datetime.now()))
+        if loss is not None:
+            backup['loss'] = loss
+        if base.get('scheduler_state') is not None:
+
+            # the LR schedule position moves on with the epoch count
+            
+            sched = dict(base['scheduler_state'])
+            sched['last_epoch'] = sched.get('last_epoch', 0) + epochs
+            backup['scheduler_state'] = sched
+        backup_path = self.model_dir / f"{model_name}_backup.pt"
+        _atomic_torch_save(backup, backup_path)
+        print(f"  💾 Resume backup updated → {backup_path.name}  (epoch {backup['epoch'] + 1})")
     
     def list_models(self):
         """List all saved models"""
@@ -2030,17 +1674,8 @@ class ModelManager:
         print(f"✓ Tokenizer saved: {tok_path}")
         return tok_path
 
-    def load_tokenizer(self, model_name):
-        """Load a previously saved tokenizer (BPE or legacy char-level), or None."""
-        tok_path = self.model_dir / f"{model_name}_tokenizer.json"
-        if tok_path.exists():
-            tok = CharTokenizer.load(str(tok_path))
-            print(f"✓ Tokenizer loaded: {tok_path}")
-            return tok
-        print(f"❌ Tokenizer not found: {tok_path}")
-        return None
-
-    # ── Untrained-model registry ───────────────────────────────────────
+    # Untrained-model registry
+    
     @property
     def _registry_path(self):
         return self.model_dir / "untrained_models.json"
@@ -2074,12 +1709,9 @@ class ModelManager:
     def list_unfinished(self):
         """Return dict of models that haven't finished training."""
         return self._load_registry()
-    # ──────────────────────────────────────────────────────────────────
 
-
-# ============================================================================
 # TRAINING STATE MANAGER
-# ============================================================================
+
 class TrainingStateManager:
     """
     Persists every training config parameter to disk so a run can be resumed
@@ -2089,7 +1721,6 @@ class TrainingStateManager:
     File: saved_models/<model_name>_train_state.json
     """
 
-    STATUS_UNTRAINED   = "untrained"
     STATUS_IN_PROGRESS = "in_progress"
     STATUS_PAUSED      = "paused"
     STATUS_COMPLETE    = "complete"
@@ -2098,7 +1729,8 @@ class TrainingStateManager:
         self.model_name = model_name
         self.path = Path(model_dir) / f"{model_name}_train_state.json"
 
-    # ── Persist ───────────────────────────────────────────────────────
+    # Persist
+
     def save(self, state: dict):
         state["model_name"]   = self.model_name
         state["last_updated"] = str(datetime.now())
@@ -2124,7 +1756,8 @@ class TrainingStateManager:
     def exists(self) -> bool:
         return self.path.exists()
 
-    # ── Pretty summary ────────────────────────────────────────────────
+    # Pretty summary
+
     @staticmethod
     def print_state(state: dict):
         print(f"  Dataset      : {state.get('dataset_path', 'unknown')}")
@@ -2143,10 +1776,8 @@ class TrainingStateManager:
         print(f"  Status       : {state.get('status', 'unknown')}")
         print(f"  Last updated : {state.get('last_updated', 'never')}")
 
-
-# ============================================================================
 # HELPERS
-# ============================================================================
+
 def _fmt_time(seconds):
     """Format a duration in seconds into a human-readable string."""
     seconds = int(seconds)
@@ -2159,10 +1790,8 @@ def _fmt_time(seconds):
         m = (seconds % 3600) // 60
         return f"{h}h {m}m"
 
-
-# ============================================================================
 # TRAINING SUMMARY HELPER
-# ============================================================================
+
 def _print_training_summary(model, tokenizer, model_name, state_manager):
     """Print a concise summary of a completed (or early-stopped) training run."""
     print("\n" + "=" * 60)
@@ -2170,6 +1799,7 @@ def _print_training_summary(model, tokenizer, model_name, state_manager):
     print("=" * 60)
 
     # Pull epoch count and final loss from the persisted state file
+
     state       = state_manager.load() if state_manager else None
     epochs_done = state.get("epochs_trained", "?") if state else "?"
     last_loss   = state.get("last_loss",      None) if state else None
@@ -2188,10 +1818,8 @@ def _print_training_summary(model, tokenizer, model_name, state_manager):
     print(f"  Trainable params : {trainable_params:,}")
     print("=" * 60)
 
-
-# ============================================================================
 # ADAMW OPTIMIZER HELPERS
-# ============================================================================
+
 ADAMW_DEFAULT_WEIGHT_DECAY = 0.01
 
 
@@ -2239,15 +1867,14 @@ def _adamw_ask_weight_decay(default=ADAMW_DEFAULT_WEIGHT_DECAY):
         except ValueError:
             print("  ⚠️  Please enter a number (e.g. 0.01).")
 
-
-# ============================================================================
 # LOSS HISTORY (CSV) + LOSS GRAPH (matplotlib)
-# ============================================================================
+
 # Every finished epoch is appended to  <model>_loss_history.csv  (one file per
 # model, all sessions) and this session's loss-vs-epoch graph is redrawn to
 # <model>_loss_curve_session<N>.png  at every checkpoint and when training ends.
 # Nothing here can stop training: any problem (matplotlib not installed, the CSV
 # open in Excel, disk full ...) only prints a warning.
+
 LOSSPLOT_ENABLED     = True    # False = record nothing and draw nothing
 LOSSPLOT_SHOW_WINDOW = False   # True  = also pop the graph up in a window when
                                #         training ends (blocks until you close it)
@@ -2295,7 +1922,15 @@ def _losshist_begin(model_manager, model_name, start_epoch, weight_decay):
 
     last = max([_int(r.get('session')) or 0 for r in old], default=0)
     if start_epoch > 0 and last > 0:
-        hist['session'] = last                      # continue the latest session
+        # Continue the newest session that begins at or before the resume point.  A
+        # fine-tune session of a paused run begins after it and must be left alone.
+        first = {}
+        for r in old:
+            s, e = _int(r.get('session')), _int(r.get('epoch'))
+            if s and e is not None:
+                first[s] = min(e, first.get(s, e))
+        last = max((s for s, e in first.items() if e <= start_epoch), default=last)
+        hist['session'] = last
         keep = [r for r in old
                 if not (_int(r.get('session')) == last and (_int(r.get('epoch')) or 0) > start_epoch)]
         if len(keep) != len(old):                   # epochs about to be re-trained: drop old rows
@@ -2427,15 +2062,14 @@ def _losshist_plot(hist, target_loss=None, final=False):
         else:
             print(f"📊 Loss data saved → {hist['csv']}")
 
-
-# ============================================================================
 # STOP-KEY LISTENER  ('q' + Enter while training)
-# ============================================================================
+
 # The listener POLLS the keyboard every 0.1-0.2 s instead of blocking inside
 # stdin.readline().  A blocked reader cannot be woken when training ends, so the
 # old listener stayed alive and swallowed the FIRST line typed afterwards (the
 # 'Extra epochs' prompt, or the next menu answer).  train_model() now sets the
 # stop event and join()s the thread, so nothing is left reading stdin.
+
 _STOPKEY_WORDS = ('q', 'quit', 's', 'stop', 'x')
 
 
@@ -2518,10 +2152,8 @@ def _stopkey_start(stop_event):
     thread.start()
     return thread
 
-
-# ============================================================================
 # GPU / COMPUTE SETTINGS  (CPU, one GPU, or several GPUs)
-# ============================================================================
+
 # Main-menu option 6 chooses where training runs.  The choice is saved in
 # saved_models/compute_settings.json and applies to everything that trains.
 #   auto   : the GPU with the most memory, or the CPU if there is none  (default)
@@ -2531,6 +2163,7 @@ def _stopkey_start(stop_event):
 # Only the training forward/backward pass is spread over the GPUs.  The model that is
 # saved, loaded, evaluated and used for generation is always the ordinary single copy,
 # so weight / backup / tokenizer files are unchanged and load on any machine.
+
 _GPU_SETTINGS_PATH        = Path("saved_models") / "compute_settings.json"
 _GPU_DEFAULT_SETTINGS     = {'mode': 'auto', 'gpu_ids': [], 'precision': 'fp32', 'fast_data': True}
 _GPU_ACTIVE               = {}            # configuration in force (set by _gpu_activate)
@@ -2845,19 +2478,18 @@ def _gpu_settings_menu(settings):
         _gpu_save_settings(settings)
         _gpu_activate(settings)
 
-
-# ============================================================================
 # TRAINING FUNCTION
-# ============================================================================
+
 # Set by cloud runs (see _cloud_remote_train): called as hook(epoch, loss) after every finished
 # epoch; a true return value asks for a clean stop.  None (the default) = nothing happens.
+
 _TRAIN_EPOCH_HOOK = None
 
 
 def train_model(model, train_loader, num_epochs=10, learning_rate=0.001, 
                 device='cpu', model_manager=None, model_name="my_model", 
                 start_epoch=0, checkpoint_interval=5, logger=None, target_loss=None,
-                min_lr_ratio=0.1, print_every=None,
+                min_lr_ratio=0.1,
                 state_manager=None,
                 weight_decay=ADAMW_DEFAULT_WEIGHT_DECAY):
     """Train the model.
@@ -2867,20 +2499,18 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
         Decay   : remaining 90%            — LR falls via cosine → peak_lr * min_lr_ratio
 
     min_lr_ratio : floor LR as fraction of peak (default 0.1 = 10% of peak).
-    print_every  : kept for compatibility; every epoch is always printed.
     weight_decay : AdamW decoupled weight decay on weight matrices (0 = same as plain Adam).
     Loss history : every finished epoch is appended to <model>_loss_history.csv and the
                    loss-vs-epoch graph is redrawn (see LOSS HISTORY section; needs matplotlib).
     """
 
     # Always print every epoch so the user can see each one
-    if print_every is None:
-        print_every = 1
 
     # ── LR schedule: always 10 % warmup → cosine decay for remaining 90 % ──
     # warmup_epochs is always derived from num_epochs so the ratio is exact.
     # round() keeps the boundary as close to 10 % as possible.
     # e.g. 10 ep → 1 warmup (10 %), 15 ep → 2 (13 %), 150 ep → 15 (10 %)
+
     warmup_epochs = max(1, round(num_epochs * 0.10))
     decay_epochs  = max(1, num_epochs - warmup_epochs)   # remaining 90 %
     min_lr        = learning_rate * min_lr_ratio
@@ -2904,7 +2534,6 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             cosine   = 0.5 * (1.0 + math.cos(math.pi * min(progress, 1.0)))
             # Returns a multiplier between min_lr_ratio and 1.0
             return min_lr_ratio + (1.0 - min_lr_ratio) * cosine
-    # ─────────────────────────────────────────────────────────────────────
 
     optimizer = _adamw_build_optimizer(model, learning_rate, weight_decay)
     # LambdaLR calls step() once at __init__, setting last_epoch = 0.
@@ -2912,14 +2541,13 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     scheduler = optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
     criterion = nn.CrossEntropyLoss()
 
-    # ── GPU / compute set-up (menu option 6; on the CPU every line below does nothing) ──
+    # GPU / compute set-up (menu option 6; on the CPU every line below does nothing) ──
     _gcfg      = _gpu_cfg_for(device)
     fwd_model  = _gpu_forward(model, _gcfg)         # the model itself, or an AMP / DataParallel wrapper
     train_loader = _gpu_fast_loader(train_loader, _gcfg)
     _gscaler   = _gpu_make_scaler(_gcfg)             # only for fp16 mixed precision
-    # ─────────────────────────────────────────────────────────────────
 
-    # ── CPU thread tuning ─────────────────────────────────────────────
+    # CPU thread tuning
     # Physical core count (halve logical count to avoid hyperthreading
     # overhead, which hurts small models more than it helps).
     phys_cores = max(1, (os.cpu_count() or 1) // 2)
@@ -2938,7 +2566,6 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             model(_dummy)
         except Exception:
             pass   # shape mismatch is fine — we just want the thread pool alive
-    # ──────────────────────────────────────────────────────────────────
 
     model.train()
 
@@ -2946,12 +2573,34 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     final_loss = None
     early_stopped = False
 
-    # ── Resume from backup if one exists ─────────────────────────────
+    # Fine-tune run? (Ollama fine-tune and question-file retraining)
+    # These have no session state of their own.  They update the model's resume backup
+    # instead of replacing it with one numbered from epoch 1, so "Resume" keeps the new
+    # weights.  A finished model also gains the new epochs; a paused run keeps its place.
+    ft_base, ft_paused, ft_offset = None, False, 0
+    if state_manager is None and model_manager:
+        ft_base = model_manager.ftbackup_read(model_name)
+    if ft_base is not None:
+        ft_state  = TrainingStateManager(model_name, str(model_manager.model_dir)).load()
+        ft_paused = bool(ft_state) and ft_state.get('status') != TrainingStateManager.STATUS_COMPLETE
+        ft_done   = ft_base['epoch'] + 1
+        ft_offset = ft_done if ft_paused else ft_done - start_epoch     # for the loss log
+
+    def resumepoint_save(epoch_index, loss):
+        """save_backup(), or for a fine-tune run: update the existing resume backup."""
+        if ft_base is None:
+            model_manager.save_backup(model, optimizer, epoch_index, loss,
+                                      model_name, scheduler=scheduler)
+        else:
+            added = 0 if ft_paused else epoch_index + 1 - start_epoch
+            model_manager.ftbackup_write(model, model_name, ft_base, epochs=added, loss=loss)
+
+    # Resume from backup if one exists
     # LambdaLR already called step() once at init (last_epoch = 0).
     # We need to position the scheduler at exactly `start_epoch` steps.
     scheduler_already_positioned = False
 
-    if start_epoch > 0 and model_manager:
+    if start_epoch > 0 and model_manager and ft_base is None:
         backup_path = model_manager.model_dir / f"{model_name}_backup.pt"
         if backup_path.exists():
             loaded_epoch, loaded_loss = model_manager.load_backup(
@@ -2970,19 +2619,22 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                 print(f"  Previous loss: {loaded_loss:.4f}")
 
     if not scheduler_already_positioned and start_epoch > 0:
-        # No backup found (e.g., recursive extra-epoch call after a clean run).
-        # Fast-forward the freshly-created scheduler to start_epoch steps so
-        # the warmup/cosine curve continues from the right position.
-        # LambdaLR already applied step 0 at init, so we need start_epoch-1
-        # additional steps to land at last_epoch == start_epoch.
-        for _ in range(start_epoch - 1):
-            scheduler.step()
+        # No backup loaded (none exists, or this is a fine-tune's extra-epoch call).
+        # Fast-forward the freshly-created scheduler so the warmup/cosine curve
+        # continues from the right place: it is at last_epoch == 0 now and needs
+        # last_epoch == start_epoch.
+        import warnings
+        with warnings.catch_warnings():     # stepping ahead of the optimizer is intended
+            warnings.simplefilter("ignore", UserWarning)
+            for _ in range(start_epoch):
+                scheduler.step()
         print(f"✓ LR schedule fast-forwarded to epoch {start_epoch}  "
               f"(LR={optimizer.param_groups[0]['lr']:.2e})")
-    # ──────────────────────────────────────────────────────────────────
+    #
 
-    # ── Loss history: one CSV row per epoch + loss-vs-epoch graph ─────
-    loss_hist = _losshist_begin(model_manager, model_name, start_epoch, weight_decay)
+    # Loss history: one CSV row per epoch + loss-vs-epoch graph
+    loss_hist = _losshist_begin(model_manager, model_name,
+                                start_epoch + ft_offset if start_epoch else 0, weight_decay)
 
     print("\n" + "="*60)
     print("TRAINING")
@@ -3007,7 +2659,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     print(f"Resume by re-running the same option and choosing 'Yes' to resume.")
     print("="*60 + "\n")
 
-    # ── Background thread: graceful stop via 'q' + Enter ──────────────
+    # Background thread: graceful stop via 'q' + Enter
     import threading
     _stop_event = threading.Event()
 
@@ -3018,7 +2670,6 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     if _listener_thread is None:
         print("ℹ️  Running in IDLE or non-terminal environment.")
         print("   Use Ctrl+C to stop training at any time.")
-    # ──────────────────────────────────────────────────────────────────
 
     should_pause = False
     epoch_times = []  # Track time taken for each epoch
@@ -3031,7 +2682,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
         epoch_start_time = time.time()  # Start timing this epoch
         
         try:
-            for batch_idx, (x, y) in enumerate(train_loader):
+            for x, y in train_loader:
                 x, y = x.to(device), y.to(device)
                 logits = fwd_model(x)
                 logits = logits.view(-1, model.vocab_size)
@@ -3053,14 +2704,13 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                 total_loss = float(_loss_acc)
 
         except KeyboardInterrupt:
-            # ── User pressed Ctrl+C ───────────────────────────────────
+            # User pressed Ctrl+C
             # Only FINISHED epochs count.  The half-done one is trained again on
             # resume, so backup, state and log keep the last finished epoch + loss.
             print(f"\n\n⏸️  Training interrupted (Ctrl+C) at epoch {epoch + 1}/{num_epochs}")
             print("💾 Saving backup…")
             if model_manager:
-                model_manager.save_backup(model, optimizer, epoch - 1, final_loss,
-                                          model_name, scheduler=scheduler)
+                resumepoint_save(epoch - 1, final_loss)
                 model_manager.save_model(model, model_name)
             if state_manager:
                 state_manager.update_progress(
@@ -3074,36 +2724,36 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                     final_loss=final_loss,
                     session_type="training-paused"
                 )
-            print(f"✓ Backup saved: {epoch} epoch(s) finished, resume starts at epoch {epoch + 1}")
-            print(f"\n📌 To resume: use Option 1 → select '{model_name}' → choose Yes")
+            if ft_base is None:
+                print(f"✓ Backup saved: {epoch} epoch(s) finished, resume starts at epoch {epoch + 1}")
+                print(f"\n📌 To resume: use Option 1 → select '{model_name}' → choose Yes")
             should_pause = True
             break
-            # ──────────────────────────────────────────────────────────
 
         except Exception as crash_err:
-            # ── Unexpected crash — save backup so nothing is lost ─────
+            # Unexpected crash — save backup so nothing is lost
             # Same rule as Ctrl+C: only finished epochs count.
             print(f"\n\n❌ TRAINING ERROR at epoch {epoch + 1}/{num_epochs}")
             print(f"   Error: {type(crash_err).__name__}: {crash_err}")
             print("\n💾 Saving emergency backup before exiting…")
             try:
                 if model_manager:
-                    model_manager.save_backup(model, optimizer, epoch - 1, final_loss,
-                                              model_name, scheduler=scheduler)
+                    resumepoint_save(epoch - 1, final_loss)
                     model_manager.save_model(model, model_name)
-                    print(f"✓ Emergency backup saved: {epoch} epoch(s) finished")
+                    if ft_base is None:
+                        print(f"✓ Emergency backup saved: {epoch} epoch(s) finished")
                 if state_manager:
                     state_manager.update_progress(
                         epoch, final_loss, TrainingStateManager.STATUS_PAUSED)
             except Exception as backup_err:
                 print(f"⚠️  Could not save backup: {backup_err}")
-            print(f"\n📌 Resume from epoch {epoch + 1}: use Option 1 → '{model_name}'")
+            if ft_base is None:
+                print(f"\n📌 Resume from epoch {epoch + 1}: use Option 1 → '{model_name}'")
             import traceback
             print("\n── Full traceback ──")
             traceback.print_exc()
             should_pause = True
             break
-            # ──────────────────────────────────────────────────────────
         
         avg_loss = total_loss / len(train_loader)
 
@@ -3112,8 +2762,8 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             initial_loss = avg_loss
         final_loss = avg_loss
 
-        # ── Epoch timing & progress (computed BEFORE early-stop so the
-        #    triggering epoch's stats are always visible to the user) ──
+        # Epoch timing & progress (computed BEFORE early-stop so the
+        # triggering epoch's stats are always visible to the user)
         current_lr    = optimizer.param_groups[0]['lr']   # LR used this epoch
         epoch_elapsed = time.time() - epoch_start_time
         epoch_times.append(epoch_elapsed)
@@ -3126,7 +2776,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
         bar              = "█" * filled + "░" * (bar_width - filled)
         eta_str          = _fmt_time(eta_seconds) if epochs_remaining > 0 else "Done"
 
-        # ── Per-epoch status line — printed BEFORE early-stop check ───
+        # Per-epoch status line — printed BEFORE early-stop check
         print(
             f"Epoch {epoch + 1:>{len(str(num_epochs))}}/{num_epochs}"
             f"  [{bar}] {pct:5.1f}%"
@@ -3135,21 +2785,19 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             f"  {_fmt_time(epoch_elapsed)}/ep"
             f"  ETA: {eta_str}"
         )
-        # ──────────────────────────────────────────────────────────────
 
-        # ── Loss history row (before early-stop, so the last epoch is kept) ──
-        _losshist_add(loss_hist, epoch + 1, avg_loss, current_lr, epoch_elapsed)
+        # Loss history row (before early-stop, so the last epoch is kept)
+        _losshist_add(loss_hist, ft_offset + epoch + 1, avg_loss, current_lr, epoch_elapsed)
 
-        # ── Early stopping check (after print so the loss that fires
-        #    the stop is visible in the epoch line above) ──────────────
+        # Early stopping check (after print so the loss that fires
+        # the stop is visible in the epoch line above)
         if target_loss is not None and avg_loss <= target_loss:
             early_stopped = True
             print(f"\n🎯 Early stopping triggered — target loss reached!")
             print(f"   Epoch {epoch + 1}  |  Loss {avg_loss:.4f} ≤ target {target_loss:.4f}")
             scheduler.step()      # epoch finished: back up the schedule at the next one
             if model_manager:
-                model_manager.save_backup(model, optimizer, epoch, avg_loss,
-                                              model_name, scheduler=scheduler)
+                resumepoint_save(epoch, avg_loss)
                 model_manager.save_model(model, model_name)
                 print(f"✓ Model saved: {model_name}")
             if state_manager:
@@ -3158,38 +2806,30 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             if model_manager:
                 model_manager.mark_trained(model_name)
             break
-        # ──────────────────────────────────────────────────────────────
 
-        # ── Advance LR schedule (warmup → cosine decay) ───────────────
+        # Advance LR schedule (warmup → cosine decay)
         scheduler.step()
-        # ──────────────────────────────────────────────────────────────
-
-        # ── Update state after every epoch ────────────────────────────
+        # Update state after every epoch
         if state_manager:
             state_manager.update_progress(
                 epoch + 1, avg_loss, TrainingStateManager.STATUS_IN_PROGRESS)
-        # ──────────────────────────────────────────────────────────────
 
-        # ── Interval checkpoint save ───────────────────────────────────
+        # Interval checkpoint save
         if (epoch + 1) % checkpoint_interval == 0 and model_manager:
-            model_manager.save_backup(model, optimizer, epoch, avg_loss,
-                                          model_name, scheduler=scheduler)
+            resumepoint_save(epoch, avg_loss)
             print(f"  💾 Checkpoint saved (epoch {epoch + 1})")
             _losshist_plot(loss_hist, target_loss)   # refresh the graph at each checkpoint
-        # ──────────────────────────────────────────────────────────────
 
-        # ── Cloud runs: hand the finished epoch over; the hook may ask for a clean stop ──
+        # Cloud runs: hand the finished epoch over; the hook may ask for a clean stop
         if _TRAIN_EPOCH_HOOK is not None and _TRAIN_EPOCH_HOOK(epoch + 1, avg_loss):
             _stop_event.set()
-        # ──────────────────────────────────────────────────────────────
 
-        # ── Check for graceful stop request (q + Enter) ───────────────
+        # Check for graceful stop request (q + Enter)
         if _stop_event.is_set():
             print(f"\n⏸️  Stopping after epoch {epoch + 1} as requested.")
             print("💾 Saving progress…")
             if model_manager:
-                model_manager.save_backup(model, optimizer, epoch, avg_loss,
-                                              model_name, scheduler=scheduler)
+                resumepoint_save(epoch, avg_loss)
                 model_manager.save_model(model, model_name)
                 print(f"✓ Checkpoint + model saved at epoch {epoch + 1}")
             if state_manager:
@@ -3204,11 +2844,11 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                     final_loss=final_loss,
                     session_type="training-paused",
                 )
-            print(f"\n📌 To resume: run the same option, pick '{model_name}', "
-                  f"enter {num_epochs} epochs, then choose 'Yes' to resume.")
+            if ft_base is None:
+                print(f"\n📌 To resume: run the same option, pick '{model_name}', "
+                      f"enter {num_epochs} epochs, then choose 'Yes' to resume.")
             should_pause = True
             break
-        # ──────────────────────────────────────────────────────────────
     
     # Signal the listener thread that training is over (no more input needed), then
     # WAIT for it to exit so it cannot swallow the next line the user types (the
@@ -3228,10 +2868,11 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
             # Bring the resume backup up to the finished model.  Otherwise it stays at
             # the last interval checkpoint, and a later resume would start from older
             # weights and count fewer finished epochs than were really trained.
-            if (state_manager and not early_stopped and num_epochs > start_epoch
-                    and num_epochs % checkpoint_interval != 0):
-                model_manager.save_backup(model, optimizer, num_epochs - 1, final_loss,
-                                          model_name, scheduler=scheduler)
+            if not early_stopped and num_epochs > start_epoch and (
+                    (state_manager and num_epochs % checkpoint_interval != 0)
+                    or (state_manager is None
+                        and (model_manager.model_dir / f"{model_name}_backup.pt").exists())):
+                resumepoint_save(num_epochs - 1, final_loss)
         
         # Log training session
         if logger:
@@ -3272,8 +2913,7 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                 # Checkpoint the FINAL state first so the recursive call resumes
                 # exactly from here, not from an older interval backup.
                 if model_manager:
-                    model_manager.save_backup(model, optimizer, num_epochs - 1,
-                                              final_loss, model_name, scheduler=scheduler)
+                    resumepoint_save(num_epochs - 1, final_loss)
                 # Recurse with updated start/total epoch counts
                 return train_model(
                     model, train_loader,
@@ -3288,129 +2928,16 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
                     logger=logger,
                     target_loss=target_loss,
                     min_lr_ratio=min_lr_ratio,
-                    print_every=print_every,
                     state_manager=state_manager,
                 )
             else:
                 print("✓ Stopping here — model already saved.")
-        # ──────────────────────────────────────────────────────────────
 
     return should_pause
 
 
-# ============================================================================
-# INTERACTIVE GENERATION FUNCTION
-# ============================================================================
-def generate_text_interactive(model, tokenizer, device='cpu', max_length=100, 
-                            temperature=0.7):
-    """
-    Interactive text generation from user prompts with optional Ollama validation
-    """
-    model.eval()
-    
-    print("\n" + "="*60)
-    print("TEXT GENERATION MODE")
-    print("="*60)
-    
-    # Ask about Ollama validation
-    use_ollama = False
-    validator = None
-    print("\nDo you want to validate generated text using Ollama?")
-    print("(Requires local Ollama server running with models installed)")
-    ollama_choice = input("Use Ollama validation? (y/n): ").strip().lower()
-    
-    if ollama_choice == 'y':
-        print("\nInitializing Ollama connection...")
-        validator = OllamaValidator()
-        
-        if validator.available:
-            # Let user select a model
-            if validator.list_models():
-                use_ollama = True
-                print("✓ Ollama validation enabled")
-            else:
-                print("⚠ No model selected, continuing without validation")
-        else:
-            print("⚠ Ollama not available, continuing without validation")
-    
-    print("Type your prompt below. Type 'quit' to exit.\n")
-    
-    with torch.no_grad():
-        while True:
-            # Get user prompt
-            prompt = input("\n📝 Your prompt: ").strip()
-            
-            if prompt.lower() == 'quit':
-                print("Goodbye! 👋")
-                break
-            
-            if not prompt:
-                print("⚠️  Please enter a prompt")
-                continue
-            
-            # Encode prompt
-            try:
-                tokens = tokenizer.encode(prompt)
-                if not tokens:
-                    print("❌ None of the characters in that prompt are in the vocabulary")
-                    continue
-                tokens = torch.tensor(tokens, dtype=torch.long).unsqueeze(0).to(device)
-            except KeyError as e:
-                print(f"❌ Character '{e}' not in vocabulary")
-                continue
-            
-            # Generate
-            print("\n⏳ Generating...", end=" ")
-            
-            for i in range(max_length):
-                # Get prediction
-                logits = model(tokens)
-                next_logits = logits[0, -1, :]
-                
-                # Apply temperature (affects randomness)
-                next_logits = next_logits / temperature
-                probs = torch.softmax(next_logits, dim=-1)
-                
-                # Sample next token
-                next_token = torch.multinomial(probs, 1)
-                tokens = torch.cat([tokens, next_token.unsqueeze(0)], dim=1)
-                
-                # Keep manageable length
-                if tokens.shape[1] > 100:
-                    tokens = tokens[:, -100:]
-            
-            # Decode and display
-            generated_tokens = tokens[0].cpu().numpy().tolist()
-            generated_text = tokenizer.decode(generated_tokens)
-            
-            print("✓\n")
-            print("-" * 60)
-            print(generated_text)
-            print("-" * 60)
-            
-            # Validate with Ollama if enabled
-            if use_ollama and validator:
-                print("\n🔍 Validating with Ollama...")
-                validation_result = validator.validate_text(generated_text, prompt)
-                if validation_result:
-                    print("\n📊 Ollama Assessment:")
-                    print("-" * 60)
-                    print(validation_result)
-                    print("-" * 60)
-                else:
-                    print("⚠ Validation could not be completed")
-            
-            # Show options
-            print("\nOptions:")
-            print("  [Enter new prompt]")
-            print("  [Type 'quit' to exit]")
-
-
-# ============================================================================
-# QUESTION ANSWERING WITH FILE REFERENCES
-# ============================================================================
 def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
-                        model_name="my_model", logger=None, user_context=""):
+                        model_name="my_model", user_context=""):
     """Fine-tune model using data generated from Ollama.
 
     Step order (new):
@@ -3433,7 +2960,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
     print("  5. Fine-tune your model")
     print("\n⚠️  Requires: Ollama server running locally\n")
 
-    # ── Step 1: Check Ollama & select model ──────────────────────────────────
+    # Step 1: Check Ollama & select model
     print("Checking Ollama connection…")
     validator = OllamaValidator()
     if not validator.available:
@@ -3448,7 +2975,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         return
     print(f"\n✓ Selected model: {validator.model}")
 
-    # ── Step 2: Training configuration (ALL params collected here) ───────────
+    # Step 2: Training configuration (ALL params collected here)
     print("\n" + "="*60)
     print("⚙️  TRAINING CONFIGURATION")
     print("="*60)
@@ -3487,6 +3014,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
     checkpoint_interval = _ask_int ("Save checkpoint every N epochs",        2)
 
     # Early stopping
+
     print()
     target_loss = None
     while True:
@@ -3503,7 +3031,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         except ValueError:
             print("  ⚠️  Invalid number — try again or press Enter to skip.")
 
-    # ── Step 3: Show full config summary and let user confirm ────────────────
+    # Step 3: Show full config summary and let user confirm
     print("\n" + "="*60)
     print("📋 CONFIGURATION SUMMARY")
     print("="*60)
@@ -3520,7 +3048,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         print("↩️  Cancelled — returning to menu.")
         return
 
-    # ── Step 4: Load & validate question file ────────────────────────────────
+    # Step 4: Load & validate question file
     print("\n" + "="*60)
     print("📝 LOAD QUESTION FILE")
     print("="*60)
@@ -3549,7 +3077,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         return
     print(f"✓ Extracted {len(questions)} questions")
 
-    # ── Step 5: Generate answers ──────────────────────────────────────────────
+    # Step 5: Generate answers
     print("\n" + "="*60)
     print("🔄 GENERATING ANSWERS WITH OLLAMA")
     print("="*60)
@@ -3567,7 +3095,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         return
     print(f"\n✓ Generated {len(qa_pairs)}/{len(questions)} Q&A pairs")
 
-    # ── Step 6: Save generated data ───────────────────────────────────────────
+    # Step 6: Save generated data
     print("\n" + "="*60)
     print("💾 SAVING GENERATED DATA")
     print("="*60)
@@ -3579,7 +3107,7 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
 
     training_text = generator.format_for_training(qa_pairs)
 
-    # ── Step 7: Fine-tune ─────────────────────────────────────────────────────
+    # Step 7: Fine-tune
     print("\n" + "="*60)
     print("🏋️  FINE-TUNING IN PROGRESS")
     print("="*60 + "\n")
@@ -3631,10 +3159,8 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
 
     ft_logger.display_summary()
 
-
-# ============================================================================
 # FINE-TUNE ON A SAVED CONVERSATIONAL DATASET FILE  (no Ollama needed)
-# ============================================================================
+
 def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
                                        model_manager=None, model_name="my_model"):
     """Fine-tune directly on a user-supplied conversational/Q&A dataset file.
@@ -3673,7 +3199,7 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
     print("     A: <answer>")
     print("   Plain conversational text works too — any structure is learned as-is.\n")
 
-    # ── Step 1: Training configuration (collected up-front) ──────────────────
+    # Step 1: Training configuration (collected up-front)
     print("="*60)
     print("⚙️  TRAINING CONFIGURATION")
     print("="*60)
@@ -3727,7 +3253,7 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
         except ValueError:
             print("  ⚠️  Invalid number — try again or press Enter to skip.")
 
-    # ── Step 2: Show config summary and confirm ───────────────────────────────
+    # Step 2: Show config summary and confirm
     print("\n" + "="*60)
     print("📋 CONFIGURATION SUMMARY")
     print("="*60)
@@ -3743,12 +3269,12 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
         print("↩️  Cancelled — returning to menu.")
         return
 
-    # ── Step 3: Load the conversational dataset (path remembered automatically) ─
+    # Step 3: Load the conversational dataset (path remembered automatically)
     conv_text, data_source, data_type = _load_training_data("conversational")
     if not conv_text:
         return
 
-    # ── Step 4: Sanitize against model vocabulary ──────────────────────────────
+    # Step 4: Sanitize against model vocabulary
     print("\nSanitizing dataset against model vocabulary…")
     clean_text = tokenizer.sanitize(conv_text)
     if not clean_text.strip():
@@ -3767,7 +3293,7 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
         return
     train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
 
-    # ── Step 5: Fine-tune ────────────────────────────────────────────────────
+    # Step 5: Fine-tune
     print("\n" + "="*60)
     print("🏋️  FINE-TUNING ON CONVERSATIONAL DATASET")
     print("="*60)
@@ -3814,170 +3340,8 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
 
     ft_logger.display_summary()
 
-
-# ============================================================================
-# QUESTION ANSWERING WITH FILE REFERENCES
-# ============================================================================
-def answer_with_references(model, tokenizer, device='cpu', max_length=150,
-                          temperature=0.7):
-    """
-    Answer questions using files (images, text, PDFs, etc.) as context/references
-    """
-    model.eval()
-    
-    print("\n" + "="*60)
-    print("❓ QUESTION ANSWERING WITH FILE REFERENCES")
-    print("="*60)
-    print("\n📂 Supported file types:")
-    print("  📄 Text: .txt, .log, .md, .json, .csv")
-    print("  🖼️  Images: .jpg, .png, .gif, .bmp, .webp")
-    print("     (Install pytesseract for text extraction from images)")
-    print("  📋 Documents: .pdf (requires PyPDF2)")
-    print("\n💡 Tips:")
-    print("  • Reference files act as context for your questions")
-    print("  • The model will generate answers based on the file contents")
-    print("  • Large files are automatically truncated to avoid overwhelming the model")
-    print("  • Type 'quit' to exit")
-    print("\nType 'quit' to exit.\n")
-    
-    # Keep track of loaded references
-    current_references = ""
-    reference_files_list = []
-    
-    with torch.no_grad():
-        while True:
-            print("\n" + "="*60)
-            
-            # Manage references
-            if reference_files_list:
-                print(f"📎 Current References: {', '.join(reference_files_list)}")
-                manage_refs = input("Load new references? (y/n): ").strip().lower()
-            else:
-                manage_refs = input("Load reference files? (y/n): ").strip().lower()
-            
-            if manage_refs == 'y':
-                print("\n📁 LOAD REFERENCE FILES")
-                print("-"*60)
-                print("Enter file paths (one per line, empty line to finish):")
-                print("Examples:")
-                print("  /path/to/document.pdf")
-                print("  /path/to/image.jpg")
-                print("  /path/to/notes.txt")
-                
-                file_paths = []
-                while True:
-                    file_path = input("File path: ").strip()
-                    if not file_path:
-                        break
-                    
-                    expanded_path = os.path.expanduser(file_path)
-                    if Path(expanded_path).exists():
-                        file_paths.append(expanded_path)
-                        print(f"  ✓ Added: {Path(expanded_path).name}")
-                    else:
-                        print(f"  ❌ File not found: {file_path}")
-                
-                if file_paths:
-                    print("\n🔄 Processing reference files...")
-                    current_references = FileProcessor.load_multiple_files(file_paths)
-                    reference_files_list = [Path(fp).name for fp in file_paths]
-                    
-                    # Manage context size intelligently
-                    max_context_chars = 2000
-                    if len(current_references) > max_context_chars:
-                        print(f"⚠ References truncated from {len(current_references)} to {max_context_chars} characters")
-                        current_references = current_references[:max_context_chars] + "\n\n[... content truncated due to length ...]"
-                    
-                    print(f"✓ Loaded {len(file_paths)} file(s)")
-                    print(f"✓ Reference context size: {len(current_references)} characters")
-            
-            # Get question from user
-            print("\n" + "-"*60)
-            print("❓ YOUR QUESTION")
-            print("-"*60)
-            question = input("Ask a question: ").strip()
-            
-            if question.lower() == 'quit':
-                print("\n✨ Goodbye! 👋")
-                break
-            
-            if not question:
-                print("⚠️  Please enter a question")
-                continue
-            
-            # Build context-aware prompt
-            if current_references:
-                full_prompt = f"""📚 REFERENCE MATERIALS:
-{current_references}
-
----
-
-❓ QUESTION: {question}
-
-📝 ANSWER:"""
-            else:
-                full_prompt = f"❓ Question: {question}\n\n📝 Answer:"
-            
-            # Encode prompt with smart character handling
-            print("\n⏳ Generating answer...", end=" ")
-            
-            try:
-                tokens_list, chars_skipped = tokenizer.encode_prompt(full_prompt)
-                
-                if chars_skipped > 0:
-                    print(f"({chars_skipped} unknown chars handled)", end=" ")
-                
-                tokens = torch.tensor(tokens_list, dtype=torch.long).unsqueeze(0).to(device)
-            except Exception as e:
-                print(f"\n❌ Error processing prompt: {e}")
-                continue
-            
-            # Generate answer
-            try:
-                for i in range(max_length):
-                    logits = model(tokens)
-                    next_logits = logits[0, -1, :]
-                    next_logits = next_logits / temperature
-                    probs = torch.softmax(next_logits, dim=-1)
-                    next_token = torch.multinomial(probs, 1)
-                    tokens = torch.cat([tokens, next_token.unsqueeze(0)], dim=1)
-                    
-                    # Keep reasonable length
-                    if tokens.shape[1] > 200:
-                        tokens = tokens[:, -200:]
-                
-                # Decode and display
-                generated_tokens = tokens[0].cpu().numpy().tolist()
-                generated_text = tokenizer.decode(generated_tokens)
-                
-                print("✓")
-                print("\n" + "="*60)
-                print("📝 ANSWER:")
-                print("="*60)
-                print(generated_text)
-                print("="*60)
-                
-                # Show reference status
-                if current_references:
-                    print(f"\n📎 References used: {len(reference_files_list)} file(s)")
-                    print(f"   Files: {', '.join(reference_files_list)}")
-                else:
-                    print("\n📎 References used: None (model knowledge only)")
-                
-                # Options
-                print("\n🔄 Next:")
-                print("   • Ask another question (references stay loaded)")
-                print("   • Change references (load different files)")
-                print("   • Type 'quit' to exit")
-                
-            except Exception as e:
-                print(f"\n❌ Error generating answer: {e}")
-                continue
-
-
-# ============================================================================
 # SELF-IMPROVING Q&A WITH AUTOMATED FEEDBACK
-# ============================================================================
+
 def self_improving_qa(model, tokenizer, device='cpu', model_manager=None, 
                      model_name="my_model", max_length=150, temperature=0.7,
                      user_context="", preset_target_avg=None):
@@ -4020,7 +3384,7 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
     evaluator = SelfImprovingEvaluator(evaluator_validator, user_context=user_context)
     print(f"✓ Using '{evaluator_validator.model}' as evaluator\n")
 
-    # ── Target average score ──────────────────────────────────────────
+    # Target average score
     print("="*60)
     print("🎯 TARGET AVERAGE SCORE")
     print("="*60)
@@ -4048,7 +3412,6 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
             target_avg_score = None
     else:
         print("⏭️  No target set — session runs until you type 'quit'.")
-    # ─────────────────────────────────────────────────────────────────
     
     # Question folder management
     print("="*60)
@@ -4120,14 +3483,11 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
         print("Type 'quit' to exit")
     print("="*60 + "\n")
     
-    current_references = ""
-    reference_files_list = []
-    
     with torch.no_grad():
         while True:
             print("\n" + "="*60)
 
-            # ── Auto-advance: pick next question without waiting for input ──
+            # Auto-advance: pick next question without waiting for input
             if auto_advance and use_question_folder and question_index < len(loaded_questions):
                 question = loaded_questions[question_index].strip()
                 question_index += 1
@@ -4299,6 +3659,9 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
                 # Save improved model
                 if model_manager:
                     model_manager.save_model(model, model_name)
+                    ft_base = model_manager.ftbackup_read(model_name)
+                    if ft_base is not None:         # so that "Resume" keeps this change
+                        model_manager.ftbackup_write(model, model_name, ft_base)
                     print(f"✓ Model improved and saved: {model_name}")
 
                 # Log the self-improvement fine-tuning session
@@ -4374,7 +3737,7 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
                 avg   = stats['average_score']
                 total = stats['total_answers']
 
-                # ── Score display ─────────────────────────────────────
+                # Score display
                 score_fill = int(round(score / 10 * 20))
                 avg_fill   = int(round(avg   / 10 * 20))
                 score_bar  = "█" * score_fill + "░" * (20 - score_fill)
@@ -4398,9 +3761,8 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
                     print("⚠️  Needs improvement — added to learning dataset")
                     print(f"   Tip: type 'improve' to fine-tune on "
                           f"{len(feedback_collector.get_low_scoring_answers())} low-scoring answers")
-                # ─────────────────────────────────────────────────────
 
-                # ── Check target average ──────────────────────────────
+                # Check target average
                 if target_avg_score is not None and avg >= target_avg_score:
                     print()
                     print("="*60)
@@ -4420,7 +3782,7 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
                         return
                     else:
                         print(f"✓ Continuing — target stays at {target_avg_score:.1f}/10\n")
-                # ─────────────────────────────────────────────────────
+
             else:
                 print("❌ Could not evaluate")
             
@@ -4433,344 +3795,8 @@ def self_improving_qa(model, tokenizer, device='cpu', model_manager=None,
             else:
                 print("\n🔄 Next: Ask another question | 'improve' to fine-tune | 'quit'")
 
-
-    
-    return   # Session over.  Everything below is an older duplicate of the session loop above
-             # (its `def` line was lost); it used to run right after 'quit' and start a second session.
-
-    # Initialize question loader and queue
-    question_queue = []
-    saved_folder = logger.get_question_folder()
-    
-    # Ask about question folder
-    print("\n" + "="*60)
-    print("📂 QUESTION FOLDER (Optional)")
-    print("="*60)
-    
-    if saved_folder and Path(saved_folder).exists():
-        print(f"✓ Found saved folder: {saved_folder}")
-        use_saved = input("Use this folder for questions? (y/n): ").strip().lower()
-        
-        if use_saved == 'y':
-            print("📥 Loading questions from folder...")
-            question_queue = QuestionLoader.load_questions_from_folder(saved_folder)
-            if question_queue:
-                print(f"✓ Loaded {len(question_queue)} questions from folder")
-            else:
-                print("⚠️  No questions found in folder")
-        else:
-            load_new = input("Load questions from a different folder? (y/n): ").strip().lower()
-            if load_new == 'y':
-                folder_path = input("Enter folder path (or press Enter to skip): ").strip()
-                if folder_path:
-                    folder_path = Path(folder_path).expanduser()
-                    if folder_path.exists():
-                        print("📥 Loading questions from folder...")
-                        question_queue = QuestionLoader.load_questions_from_folder(folder_path)
-                        if question_queue:
-                            logger.save_question_folder(folder_path)
-                            print(f"✓ Loaded {len(question_queue)} questions")
-                            print(f"✓ Saved folder for future use")
-                        else:
-                            print("⚠️  No questions found in folder")
-                    else:
-                        print("❌ Folder not found")
-    else:
-        load_new = input("Load questions from a folder? (y/n): ").strip().lower()
-        if load_new == 'y':
-            folder_path = input("Enter folder path (or press Enter to skip): ").strip()
-            if folder_path:
-                folder_path = Path(folder_path).expanduser()
-                if folder_path.exists():
-                    print("📥 Loading questions from folder...")
-                    question_queue = QuestionLoader.load_questions_from_folder(folder_path)
-                    if question_queue:
-                        logger.save_question_folder(folder_path)
-                        print(f"✓ Loaded {len(question_queue)} questions")
-                        print(f"✓ Saved folder for future use")
-                    else:
-                        print("⚠️  No questions found in folder")
-                else:
-                    print("❌ Folder not found")
-    
-    print("\n💡 Commands:")
-    print("  • Type a question to answer it")
-    print("  • Type 'next' to use next question from folder")
-    print("  • Type 'feedback' to see statistics")
-    print("  • Type 'improve' to fine-tune")
-    print("  • Type 'quit' to exit\n")
-    
-    current_references = ""
-    reference_files_list = []
-    question_index = 0
-    
-    with torch.no_grad():
-        while True:
-            print("\n" + "="*60)
-            
-            # Display current question queue status
-            if question_queue:
-                print(f"📋 Questions in queue: {len(question_queue) - question_index}")
-            
-            # Check for special commands
-            user_input = input("Question (or 'next'/'feedback'/'improve'/'quit'): ").strip()
-            
-            # Handle 'next' command to get next question from folder
-            if user_input.lower() == 'next':
-                if question_queue and question_index < len(question_queue):
-                    question = question_queue[question_index]
-                    question_index += 1
-                    print(f"\n📋 Using question {question_index}/{len(question_queue)} from folder:")
-                    print(f"   {question}")
-                    user_input = question
-                elif not question_queue:
-                    print("⚠️  No questions loaded from folder")
-                    continue
-                else:
-                    print("⚠️  All questions from folder have been used")
-                    continue
-            
-            if user_input.lower() == 'quit':
-                print("\n✨ Goodbye! Final statistics:")
-                stats = feedback_collector.get_statistics()
-                if stats['total_answers'] > 0:
-                    print(f"  Total answers evaluated: {stats['total_answers']}")
-                    print(f"  Average score: {stats['average_score']:.2f}/10")
-                    print(f"  High-quality answers: {stats['high_score_count']}")
-                    print(f"  Low-quality answers needing improvement: {stats['low_score_count']}")
-                break
-            
-            elif user_input.lower() == 'feedback':
-                stats = feedback_collector.get_statistics()
-                print("\n📊 FEEDBACK STATISTICS")
-                print("="*60)
-                if stats['total_answers'] == 0:
-                    print("No answers evaluated yet")
-                else:
-                    print(f"Total answers: {stats['total_answers']}")
-                    print(f"Average score: {stats['average_score']:.2f}/10")
-                    print(f"Best score: {stats['max_score']:.1f}/10")
-                    print(f"Worst score: {stats['min_score']:.1f}/10")
-                    print(f"High quality (≥6/10): {stats['high_score_count']}")
-                    print(f"Needs improvement (<6/10): {stats['low_score_count']}")
-                    
-                    # Show low-scoring answers
-                    low_scores = feedback_collector.get_low_scoring_answers()
-                    if low_scores:
-                        print(f"\n📝 Low-scoring answers to learn from:")
-                        for i, item in enumerate(low_scores[:5], 1):
-                            print(f"\n  {i}. Q: {item['question'][:50]}...")
-                            print(f"     Score: {item['score']:.1f}/10")
-                            print(f"     Issue: {item['comment'][:60]}...")
-                continue
-            
-            elif user_input.lower() == 'improve':
-                low_scores = feedback_collector.get_low_scoring_answers()
-                if not low_scores:
-                    print("✓ No low-scoring answers to learn from yet!")
-                    continue
-                
-                print(f"\n🎓 SELF-IMPROVEMENT FINE-TUNING")
-                print("="*60)
-                print(f"Found {len(low_scores)} low-scoring answers to learn from")
-                print("\nHow many epochs to fine-tune on feedback?")
-                print("(Recommended: 5-15, more if many wrong answers)")
-                
-                epochs_input = input("Enter epochs: ").strip()
-                try:
-                    improve_epochs = int(epochs_input)
-                    if improve_epochs <= 0:
-                        print("Invalid input")
-                        continue
-                except ValueError:
-                    print("Invalid input")
-                    continue
-                
-                # Create training data from feedback
-                training_data = feedback_collector.export_training_data()
-                
-                if not training_data.strip():
-                    print("No training data available")
-                    continue
-                
-                print(f"\n🔄 Fine-tuning on {len(low_scores)} feedback examples for {improve_epochs} epochs...")
-                print("This may take a moment...\n")
-                
-                # Create temporary dataset from feedback
-                train_dataset = TextDataset(training_data, tokenizer, seq_len=100)
-                if len(train_dataset) == 0:
-                    # BPE packs several characters into one token, so a small
-                    # feedback set can hold fewer than 100 tokens — shorten the window.
-                    train_dataset = TextDataset(
-                        training_data, tokenizer,
-                        seq_len=max(2, len(train_dataset.tokens) // 2))
-                train_loader = DataLoader(train_dataset, batch_size=2, shuffle=True)
-                
-                # Fine-tune
-                optimizer = _adamw_build_optimizer(model, lr=0.0003)
-                criterion = nn.CrossEntropyLoss()
-                model.train()
-                torch.set_grad_enabled(True)   # this whole loop runs inside torch.no_grad(); training needs gradients
-                
-                initial_loss = None
-                final_loss = None
-                
-                for epoch in range(improve_epochs):
-                    total_loss = 0
-                    for x, y in train_loader:
-                        x, y = x.to(device), y.to(device)
-                        logits = model(x)
-                        logits = logits.view(-1, model.vocab_size)
-                        y = y.view(-1)
-                        loss = criterion(logits, y)
-                        optimizer.zero_grad()
-                        loss.backward()
-                        optimizer.step()
-                        total_loss += loss.item()
-                    
-                    avg_loss = total_loss / len(train_loader)
-                    pct = (epoch + 1) / improve_epochs * 100
-                    bar_w = 25
-                    bar = "█" * int(bar_w * pct / 100) + "░" * (bar_w - int(bar_w * pct / 100))
-                    print(f"  Epoch {epoch + 1}/{improve_epochs}  [{bar}] {pct:.1f}%  ({epoch + 1}/{improve_epochs} epochs)  Loss: {avg_loss:.4f}")
-                    
-                    if epoch == 0:
-                        initial_loss = avg_loss
-                    final_loss = avg_loss
-                
-                # Save improved model
-                if model_manager:
-                    model_manager.save_model(model, model_name)
-                    print(f"✓ Model improved and saved: {model_name}")
-                
-                # Log the self-improvement fine-tuning session
-                logger.log_training_session(
-                    epochs=improve_epochs,
-                    learning_rate=0.0003,
-                    batch_size=2,
-                    initial_loss=initial_loss,
-                    final_loss=final_loss,
-                    session_type="self-improvement-feedback"
-                )
-                
-                model.eval()
-                torch.set_grad_enabled(False)  # back to inference mode for the rest of the session
-                print("✓ Self-improvement complete!")
-                continue
-            
-            # Regular Q&A with evaluation
-            question = user_input
-            
-            if not question:
-                print("⚠️  Please enter a question")
-                continue
-            
-            # Build prompt
-            full_prompt = f"Q: {question}\nA:"
-            
-            # Encode prompt
-            print("\n⏳ Generating answer...", end=" ")
-            
-            try:
-                tokens_list, _ = tokenizer.encode_prompt(full_prompt)
-                
-                tokens = torch.tensor(tokens_list, dtype=torch.long).unsqueeze(0).to(device)
-            except Exception as e:
-                print(f"❌ Error: {e}")
-                continue
-            
-            # Generate
-            for i in range(max_length):
-                logits = model(tokens)
-                next_logits = logits[0, -1, :]
-                next_logits = next_logits / temperature
-                probs = torch.softmax(next_logits, dim=-1)
-                next_token = torch.multinomial(probs, 1)
-                tokens = torch.cat([tokens, next_token.unsqueeze(0)], dim=1)
-                if tokens.shape[1] > 200:
-                    tokens = tokens[:, -200:]
-            
-            generated_tokens = tokens[0].cpu().numpy().tolist()
-            generated_text = tokenizer.decode(generated_tokens)
-            print("✓")
-            
-            print("\n" + "="*60)
-            print("📝 ANSWER:")
-            print("="*60)
-            print(generated_text)
-            print("="*60)
-            
-            # Evaluate answer
-            print("\n🔍 Evaluating with Ollama...", end=" ")
-            score, comment = evaluator.evaluate_answer(question, generated_text)
-            
-            if score is not None:
-                print(f"✓\n")
-
-                # Record feedback first so averages include this answer
-                feedback_collector.add_feedback(question, generated_text, score, comment)
-                logger.log_qa(question, generated_text, score=score, source="self-improving-qa")
-
-                stats = feedback_collector.get_statistics()
-                avg   = stats['average_score']
-                total = stats['total_answers']
-
-                # ── Score display ─────────────────────────────────────
-                score_fill = int(round(score / 10 * 20))
-                avg_fill   = int(round(avg   / 10 * 20))
-                score_bar  = "█" * score_fill + "░" * (20 - score_fill)
-                avg_bar    = "█" * avg_fill   + "░" * (20 - avg_fill)
-
-                print(f"⭐ Score   [{score_bar}] {score:.1f}/10")
-                print(f"📊 Average [{avg_bar}] {avg:.2f}/10  (over {total} answer{'s' if total != 1 else ''})")
-                print(f"📌 Feedback: {comment}")
-
-                if target_avg_score is not None:
-                    progress_to_target = min(avg / target_avg_score * 100, 100)
-                    t_fill = int(progress_to_target / 100 * 20)
-                    t_bar  = "█" * t_fill + "░" * (20 - t_fill)
-                    print(f"🎯 Target  [{t_bar}] {progress_to_target:.1f}% of {target_avg_score:.1f}")
-
-                if score >= 8:
-                    print("✅ Excellent answer!")
-                elif score >= 6:
-                    print("👍 Good answer")
-                else:
-                    print("⚠️  Needs improvement — added to learning dataset")
-                    print(f"   Tip: type 'improve' to fine-tune on "
-                          f"{len(feedback_collector.get_low_scoring_answers())} low-scoring answers")
-                # ─────────────────────────────────────────────────────
-
-                # ── Check target average ──────────────────────────────
-                if target_avg_score is not None and avg >= target_avg_score:
-                    print()
-                    print("="*60)
-                    print(f"🏆  TARGET REACHED!  Average: {avg:.2f}/10  (target: {target_avg_score:.1f})")
-                    print(f"    Answers evaluated: {total}")
-                    print("="*60)
-                    pause_choice = input(
-                        "Press Enter to keep training  —OR—  type 'quit' to save and exit: "
-                    ).strip().lower()
-                    if pause_choice in ('quit', 'q', 'exit'):
-                        if model_manager:
-                            model_manager.save_model(model, model_name)
-                            print(f"\n✓ Model saved: {model_name}")
-                        print(f"\n📊 Final stats:  {total} answers  |  avg {avg:.2f}/10"
-                              f"  |  best {stats['max_score']:.1f}  |  worst {stats['min_score']:.1f}")
-                        print("\nGoodbye! 👋")
-                        return
-                    else:
-                        print(f"✓ Continuing — target stays at {target_avg_score:.1f}/10\n")
-                # ─────────────────────────────────────────────────────
-            else:
-                print("❌ Could not evaluate")
-            
-            print("\n🔄 Next: Ask another question, or type 'improve' to fine-tune")
-
-
-# ============================================================================
 # OLLAMA-COMPATIBLE LOCAL SERVER
-# ============================================================================
+
 class OllamaCompatibleServer:
     """
     Serve a trained SimpleLLM through an HTTP API that is wire-compatible
@@ -4802,11 +3828,10 @@ class OllamaCompatibleServer:
         self._thread     = None
         model.eval()
 
-    # ── Generation ───────────────────────────────────────────────────────────
+    # Generation
     def _generate(self, prompt: str, max_tokens: int = None,
                   temperature: float = None) -> str:
         """Run the trained model and return a generated string."""
-        import torch, math
         temperature = temperature if temperature is not None else self.temperature
         max_tokens  = max_tokens  if max_tokens  is not None else self.max_tokens
 
@@ -4841,7 +3866,7 @@ class OllamaCompatibleServer:
 
         return self.tokenizer.decode(generated[len(tokens):])
 
-    # ── HTTP handler ─────────────────────────────────────────────────────────
+    # HTTP handler
     def _make_handler(self):
         """Return a BaseHTTPRequestHandler class bound to this server instance."""
         from http.server import BaseHTTPRequestHandler
@@ -4873,7 +3898,7 @@ class OllamaCompatibleServer:
                 except Exception:
                     return {}
 
-            # ── GET ──────────────────────────────────────────────────────
+            # GET
             def do_GET(self):
                 if self.path == '/api/tags':
                     now = datetime.now().isoformat() + 'Z'
@@ -4894,7 +3919,7 @@ class OllamaCompatibleServer:
                 else:
                     self._send_json({'error': 'not found'}, 404)
 
-            # ── POST ─────────────────────────────────────────────────────
+            # POST
             def do_POST(self):
                 body = self._body()
 
@@ -4973,7 +3998,7 @@ class OllamaCompatibleServer:
 
         return _Handler
 
-    # ── Lifecycle ────────────────────────────────────────────────────────────
+    # Lifecycle
     def start(self):
         """Start the server in a background daemon thread."""
         import threading
@@ -5001,7 +4026,7 @@ class OllamaCompatibleServer:
             print(f"\n⏹  Server stopped (port {self.port} released).")
 
 
-def export_model_for_ollama(model, tokenizer, model_name: str,
+def export_model_for_ollama(model, model_name: str,
                              model_manager, export_dir: str = None):
     """
     Write a portable export package so the trained model can be referenced
@@ -5196,10 +4221,8 @@ def _collect_user_context(feature_name: str) -> str:
     print("="*60)
     return context
 
-
-# ============================================================================
 # QUESTION-FILE SCORING HELPER
-# ============================================================================
+
 def _load_questions_from_file(path):
     """Load non-empty lines from a question file."""
     questions = []
@@ -5243,7 +4266,6 @@ def _generate_short_answer(model, tokenizer, prompt, device, max_length=200,
       answer-format header ("A: " or "\\nA: "), that prefix is removed
       so only the actual answer text is returned.
     """
-    import torch
     import torch.nn.functional as F
 
     model.eval()
@@ -5260,12 +4282,14 @@ def _generate_short_answer(model, tokenizer, prompt, device, max_length=200,
     generated = list(tokens)
     x         = torch.tensor([generated], dtype=torch.long, device=device)
 
+    maybe_decimal = False      # the text ends "3." - decimal point or full stop?
+
     with torch.no_grad():
         for _ in range(max_length):
             logits      = model(x)
             next_logits = logits[0, -1, :].clone().float()
 
-            # ── Repetition penalty ──────────────────────────────────────
+            # Repetition penalty
             if repetition_penalty > 1.0 and len(generated) > start_len:
                 recent = generated[-40:]          # look at last 40 positions
                 for tok_id in set(recent):
@@ -5278,10 +4302,10 @@ def _generate_short_answer(model, tokenizer, prompt, device, max_length=200,
                     else:
                         next_logits[tok_id] *= penalty
 
-            # ── Temperature scaling ─────────────────────────────────────
+            # Temperature scaling
             next_logits = next_logits / max(temperature, 1e-8)
 
-            # ── Top-k filtering ─────────────────────────────────────────
+            # Top-k filtering
             if top_k > 0:
                 k = min(top_k, next_logits.size(-1))
                 top_vals, _ = torch.topk(next_logits, k)
@@ -5289,21 +4313,27 @@ def _generate_short_answer(model, tokenizer, prompt, device, max_length=200,
                 next_logits = next_logits.masked_fill(next_logits < threshold,
                                                       float('-inf'))
 
-            # ── Sample next token ───────────────────────────────────────
+            # Sample next token
             probs   = F.softmax(next_logits, dim=-1)
             next_id = torch.multinomial(probs, 1).item()
 
             generated.append(next_id)
             x = torch.tensor([generated[-ctx_limit:]], dtype=torch.long, device=device)
 
-            # ── Stop condition (only after min_new_chars) ───────────────
+            # Stop condition (only after min_new_chars)
             # Measured on the decoded text (a BPE token can span several
             # characters), so min_new_chars still means characters.
             new_text  = tokenizer.decode(generated[start_len:])
             new_chars = len(new_text)
+            if maybe_decimal and not tokenizer.decode([next_id])[:1].isdigit():
+                generated.pop()           # it was a full stop: the answer ended there
+                break
+            maybe_decimal = False
             if new_chars >= min_new_chars:
                 ch = new_text[-1:]
-                if ch in ('.', '!'):
+                if ch == '.' and new_text[-2:-1].isdigit():
+                    maybe_decimal = True  # "3." may be "3.14": the next token decides
+                elif ch in ('.', '!'):
                     break
                 if ch == '?' and new_chars >= 30:
                     break
@@ -5412,10 +4442,8 @@ def _score_model_on_questions(model, tokenizer, device, model_manager, model_nam
 
     return final_avg
 
-
-# ============================================================================
 # SHARED HELPERS FOR MENU
-# ============================================================================
+
 class DatasetRegistry:
     """
     Persists a list of dataset paths (files and folders) to disk so the user
@@ -5435,7 +4463,7 @@ class DatasetRegistry:
         self.REGISTRY_FILE.parent.mkdir(parents=True, exist_ok=True)
         self._data: list[dict] = self._load()
 
-    # ── Persistence ──────────────────────────────────────────────────────────
+    # Persistence
     def _load(self) -> list:
         if self.REGISTRY_FILE.exists():
             try:
@@ -5448,7 +4476,7 @@ class DatasetRegistry:
         self.REGISTRY_FILE.write_text(
             json.dumps(self._data, indent=2), encoding='utf-8')
 
-    # ── CRUD ─────────────────────────────────────────────────────────────────
+    # CRUD
     def add(self, path: str, label: str = "") -> bool:
         """Add a path. Returns False if path already registered."""
         path = str(Path(path).resolve())
@@ -5480,7 +4508,7 @@ class DatasetRegistry:
         """Return only paths that still exist on disk."""
         return [e for e in self._data if Path(e['path']).exists()]
 
-    # ── Display ──────────────────────────────────────────────────────────────
+    # Display
     def display(self, entries=None):
         """Print numbered entries.  Default: every saved entry (incl. missing files).
         Pass the exact list you will index into so the printed numbers line up."""
@@ -5494,19 +4522,17 @@ class DatasetRegistry:
             print(f"  {i}. [{e['kind']:6}] {e['label']}  {exists}")
             print(f"       {e['path']}")
 
-
 _dataset_registry       = DatasetRegistry("dataset_registry.json")              # training / retraining / fine-tuning / scoring
 _validation_registry    = DatasetRegistry("validation_dataset_registry.json")   # validation set — kept separate
 _test_registry          = DatasetRegistry("test_dataset_registry.json")         # test set — kept separate, used once
 _conversational_registry = DatasetRegistry("conversational_dataset_registry.json")  # Q&A / conversation files
 _mcq_registry           = DatasetRegistry("mcq_dataset_registry.json")          # multiple-choice quiz files
 
-
-# ── "Same as last time": the datasets each FUNCTION used on its previous run ──────────
+# "Same as last time": the datasets each FUNCTION used on its previous run
 # Training, fine-tuning, scoring and retraining share ONE saved list (dataset_registry.json),
 # so the last choice is remembered per FUNCTION (the label given to _load_training_data),
 # not per list.  Stored in saved_models/last_dataset_choice.json as
-#   {"training": [path, ...], "scoring": [path, ...], ...}
+# {"training": [path, ...], "scoring": [path, ...], ...}
 _LASTCHOICE_PATH = Path("saved_models") / "last_dataset_choice.json"
 
 
@@ -5620,7 +4646,7 @@ def _load_training_data(prompt_label="training"):
     chosen_sources: list[dict] = []
     last  = _lastchoice_get(label_lower, saved)     # what THIS function used last time (may be empty)
 
-    # ── Step 1: show saved paths and ask which to use ─────────────────────
+    # Step 1: show saved paths and ask which to use
     if saved:
         print(f"\n📂 Saved {purpose} dataset locations ({len(saved)} available):\n")
         registry.display(saved)
@@ -5645,7 +4671,7 @@ def _load_training_data(prompt_label="training"):
             print(f"✓ Using all {len(chosen_sources)} saved dataset(s).")
 
         elif sel == 'm':
-            # ── Manage saved datasets ──────────────────────────────────
+            # Manage saved datasets
             while True:
                 print(f"\n── {purpose} Dataset Registry ─────────────────────────────")
                 registry.display()
@@ -5684,7 +4710,7 @@ def _load_training_data(prompt_label="training"):
             else:
                 print("⚠ No valid selection — continuing with no saved datasets.")
 
-    # ── Step 2: add more / new paths ──────────────────────────────────────
+    # Step 2: add more / new paths
     add_more = True
     if chosen_sources:
         add_raw = input("\nAdd more paths on top? (y/n): ").strip().lower()
@@ -5698,13 +4724,13 @@ def _load_training_data(prompt_label="training"):
         print("❌ No data sources selected.")
         return None, None, None
 
-    # Remember ALL the sources picked, so the caller can store them in the training-
+    # Remember ALL the sources picked, so the caller can store them in the training.
     # state file: a resume must reload every one of them, not just the first.
     _TRAINSRC_LAST = [dict(path=s['path'],
                            kind=s.get('kind') or ('folder' if Path(s['path']).is_dir() else 'file'))
                       for s in chosen_sources]
 
-    # ── Step 3: load and combine ──────────────────────────────────────────
+    # Step 3: load and combine
     print(f"\n📖 Reading {len(chosen_sources)} source(s)…")
     combined = _load_multiple_sources(chosen_sources)
     if not combined.strip():
@@ -5761,22 +4787,15 @@ def _add_paths_to_registry(registry: "DatasetRegistry" = None,
 
     return added
 
-
-
-
-
-
-
-# ============================================================================
 # TRAINING-DATA SOURCES  (stored in the training-state file so a resume reloads the same data)
-# ============================================================================
+
 # _load_training_data() can combine SEVERAL files / folders, but only the first one
 # used to be written to the state file - a resume therefore trained on different
 # (smaller) data than the original run.  The full list is now stored under
 # "dataset_sources" and reloaded with the same loader (_load_multiple_sources) that
 # built the original text.
-_TRAINSRC_LAST = []     # sources picked by the most recent _load_training_data() call
 
+_TRAINSRC_LAST = []     # sources picked by the most recent _load_training_data() call
 
 def _trainsrc_from_state(state):
     """Sources recorded in a training-state dict, as [{'path', 'kind'}, ...].
@@ -5790,7 +4809,6 @@ def _trainsrc_from_state(state):
     if state.get('dataset_path'):
         return [dict(path=state['dataset_path'], kind=state.get('dataset_type') or 'file')]
     return []
-
 
 def _trainsrc_reload(sources):
     """Re-read the exact sources a training run started with and return the text.
@@ -5806,10 +4824,8 @@ def _trainsrc_reload(sources):
         raise ValueError("the saved dataset sources contain no readable text")
     return text
 
-
-# ============================================================================
 # SHARED EVALUATION CORE
-# ============================================================================
+
 def _ppl_equivalent(tokenizer, text, tokens, avg_loss):
     """Make perplexity comparable between character-level and BPE models.
 
@@ -5842,7 +4858,6 @@ def _ppl_equivalent(tokenizer, text, tokens, avg_loss):
     return dict(loss_scale=scale,
                 ppl_equiv=math.exp(min(avg_loss * scale, 500)),
                 near_random=avg_loss >= 0.95 * math.log(max(2, tokenizer.vocab_size)))
-
 
 def _run_evaluation(model, tokenizer, device, text, seq_len=32, batch_size=4,
                     label="Evaluation"):
@@ -5922,7 +4937,6 @@ def _run_evaluation(model, tokenizer, device, text, seq_len=32, batch_size=4,
         batch_losses = batch_losses,
     )
 
-
 def _perplexity_rating(ppl, near_random=False):
     """Rating band for a (character-level-equivalent) perplexity.
 
@@ -5936,7 +4950,6 @@ def _perplexity_rating(ppl, near_random=False):
     elif ppl < 50:  return "Fair      🟡"
     elif ppl < 200: return "Poor      🔴"
     else:           return "Very Poor ❌"
-
 
 def _print_metrics_box(m):
     r = _perplexity_rating(m['ppl_equiv'], m['near_random'])
@@ -5958,10 +4971,8 @@ def _print_metrics_box(m):
     print(f"    Q3     : {m['q3_loss']:.4f}")
     print(f"    Max    : {m['max_loss']:.4f}")
 
-
-# ============================================================================
 # VALIDATION  (repeatable — tracks history, detects overfitting)
-# ============================================================================
+
 def validate_model_on_dataset(model, tokenizer, device, model_manager,
                                model_name, state_manager=None):
     """Validate the model on a held-out validation set.
@@ -5988,7 +4999,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
     print("  • Val loss >> Train loss → overfitting (model memorised training data)")
     print("  • Val loss << Train loss → underfitting (model hasn't converged yet)\n")
 
-    # ── Load validation text ─────────────────────────────────────────────────
+    # Load validation text
     val_text, data_source, _ = _load_training_data("validation")
     if not val_text:
         return
@@ -6001,7 +5012,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
     coverage = len(clean) / max(1, len(val_text)) * 100
     print(f"  Vocab coverage : {coverage:.1f}%")
 
-    # ── Config ───────────────────────────────────────────────────────────────
+    # Config
     def _ask_pos_int(prompt, default):
         while True:
             raw = input(f"  {prompt} (default {default}): ").strip()
@@ -6018,14 +5029,14 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
     seq_len    = _ask_pos_int("Sequence length", 32)
     batch_size = _ask_pos_int("Batch size",       4)
 
-    # ── Run evaluation ───────────────────────────────────────────────────────
+    # Run evaluation
     m = _run_evaluation(model, tokenizer, device, clean,
                         seq_len=seq_len, batch_size=batch_size,
                         label="Validation")
     if m is None:
         return
 
-    # ── Load previous validation history ────────────────────────────────────
+    # Load previous validation history
     hist_path = model_manager.model_dir / f"{model_name}_val_history.json"
     history   = []
     if hist_path.exists():
@@ -6035,7 +5046,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
         except Exception:
             history = []
 
-    # ── Compare to training loss ─────────────────────────────────────────────
+    # Compare to training loss
     train_loss = None
     tsm = (state_manager or
            TrainingStateManager(model_name, model_dir=str(model_manager.model_dir)))
@@ -6043,7 +5054,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
     if saved_state:
         train_loss = saved_state.get("last_loss")
 
-    # ── Display ──────────────────────────────────────────────────────────────
+    # Display
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
     print("\n" + "=" * 60)
     print("VALIDATION RESULTS")
@@ -6089,7 +5100,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
         if len(history) > 5:
             print(f"     … and {len(history)-5} earlier run(s)")
 
-    # ── Save updated history ─────────────────────────────────────────────────
+    # Save updated history
     entry = dict(
         timestamp   = timestamp,
         avg_loss    = round(m['avg_loss'],   4),
@@ -6110,7 +5121,7 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
     except Exception as e:
         print(f"  ⚠️  Could not save history: {e}")
 
-    # ── Save plain text report ───────────────────────────────────────────────
+    # Save plain text report
     rpt_path = (model_manager.model_dir /
                 f"{model_name}_val_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
     try:
@@ -6141,10 +5152,8 @@ def validate_model_on_dataset(model, tokenizer, device, model_manager,
 
     print("=" * 60)
 
-
-# ============================================================================
 # TEST  (one-shot final benchmark — do not run repeatedly)
-# ============================================================================
+
 def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     """Run the final test-set evaluation.
 
@@ -6186,7 +5195,7 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
             return
         print()
 
-    # ── Load test text ───────────────────────────────────────────────────────
+    # Load test text
     test_text, data_source, _ = _load_training_data("test")
     if not test_text:
         return
@@ -6199,7 +5208,7 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     coverage = len(clean) / max(1, len(test_text)) * 100
     print(f"\n  Vocab coverage : {coverage:.1f}%")
 
-    # ── Config ───────────────────────────────────────────────────────────────
+    # Config
     def _ask_pos_int(prompt, default):
         while True:
             raw = input(f"  {prompt} (default {default}): ").strip()
@@ -6217,14 +5226,14 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     batch_size = _ask_pos_int("Batch size",       4)
     n_samples  = _ask_pos_int("Sample predictions to display", 5)
 
-    # ── Run evaluation ───────────────────────────────────────────────────────
+    # Run evaluation
     m = _run_evaluation(model, tokenizer, device, clean,
                         seq_len=seq_len, batch_size=batch_size,
                         label="Test")
     if m is None:
         return
 
-    # ── Generate sample predictions ──────────────────────────────────────────
+    # Generate sample predictions
     print(f"\n  Generating {n_samples} sample predictions…")
     samples = []
     model.eval()
@@ -6259,7 +5268,7 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
             except Exception:
                 continue
 
-    # ── Display results ──────────────────────────────────────────────────────
+    # Display results
     timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 
     print("\n" + "=" * 60)
@@ -6292,7 +5301,7 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     print("\n  ℹ️   This test is now COMPLETE.  Avoid re-running it — use")
     print("       the Validation option (sub-option 5) for ongoing checks.")
 
-    # ── Save test certificate ─────────────────────────────────────────────────
+    # Save test certificates
     cert_ts   = datetime.now().strftime('%Y%m%d_%H%M%S')
     cert_path = model_manager.model_dir / f"{model_name}_TEST_CERTIFICATE_{cert_ts}.txt"
     try:
@@ -6335,10 +5344,8 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     except Exception as e:
         print(f"  ⚠️  Could not save certificate: {e}")
 
-
-# ============================================================================
 # DATASET SCORING  (no training — pure evaluation)
-# ============================================================================
+
 def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     """Evaluate model quality against a user-provided dataset without any training.
 
@@ -6361,7 +5368,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     print("  •  Perplexity  — exp(loss)     (lower = better, 1.0 = perfect)")
     print("  •  Accuracy    — % of next-char predictions correct\n")
 
-    # ── Load scoring dataset ─────────────────────────────────────────────────
+    # Load scoring dataset
     scoring_text, data_source, _ = _load_training_data("scoring")
     if not scoring_text:
         return
@@ -6377,7 +5384,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     print(f"  Vocab coverage : {coverage:.1f}%  "
           f"({len(clean_text):,} / {len(scoring_text):,} chars kept)")
 
-    # ── Evaluation config ────────────────────────────────────────────────────
+    # Evaluation config
     print()
     def _ask_pos_int(prompt, default):
         while True:
@@ -6395,7 +5402,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     seq_len    = _ask_pos_int("Sequence length", 32)
     batch_size = _ask_pos_int("Batch size",       4)
 
-    # ── Build dataset ────────────────────────────────────────────────────────
+    # Build dataset
     dataset     = TextDataset(clean_text, tokenizer, seq_len=seq_len)
     eval_loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
 
@@ -6409,7 +5416,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     print(f"    Chars  : {len(clean_text):,}   |   Seq len : {seq_len}   "
           f"|   Batch : {batch_size}\n")
 
-    # ── Evaluation loop ──────────────────────────────────────────────────────
+    # Evaluation loop
     criterion     = nn.CrossEntropyLoss()
     model.eval()
 
@@ -6451,7 +5458,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
 
     print()   # newline after progress bar
 
-    # ── Compute summary statistics ───────────────────────────────────────────
+    # Compute summary statistics
     avg_loss   = total_loss / n_batches
     perplexity = math.exp(min(avg_loss, 500))   # cap to avoid overflow
     accuracy   = total_correct / max(1, total_tokens) * 100
@@ -6469,7 +5476,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     # Rating  (BPE models: on the char-level-equivalent perplexity - see _ppl_equivalent)
     rating = _perplexity_rating(eq['ppl_equiv'], eq['near_random'])
 
-    # ── Display results ──────────────────────────────────────────────────────
+    # Display results
     print("\n" + "=" * 60)
     print("SCORING RESULTS")
     print("=" * 60)
@@ -6505,7 +5512,7 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     if eq['loss_scale'] != 1.0:
         print(f"       (BPE model: this guide applies to the char-level equivalent, {eq['ppl_equiv']:.2f})")
 
-    # ── Save report ──────────────────────────────────────────────────────────
+    # Save report
     report_path = (model_manager.model_dir /
                    f"{model_name}_score_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt")
     try:
@@ -6537,10 +5544,6 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     except Exception as save_err:
         print(f"⚠️   Could not save report: {save_err}")
 
-
-
-
-# ============================================================================
 # MULTIPLE-CHOICE QUIZ  (ask the LLM MCQ-style questions — an alternate
 # scoring method with a clean, objective right/wrong signal)
 #
@@ -6550,65 +5553,14 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
 # Adapted from a user-provided quiz script. All names below are prefixed
 # with "mcq_" / "_mcq_" specifically to avoid colliding with existing
 # functions/methods elsewhere in this file (e.g. OllamaValidator.ask_question,
-# QuestionFormatter.create_question_file) which have similar names but
-# different purposes and signatures.
-# ============================================================================
-
-def mcq_choose_file(current=None):
-    """
-    Pick an MCQ question file using the persistent _mcq_registry so the
-    user never has to retype a path once it has been used before.
-    """
-    saved = _mcq_registry.valid_entries()
-    print(f"\n📁 Registry file: {_mcq_registry.REGISTRY_FILE}")
-
-    if saved:
-        print(f"\n📂 Saved MCQ question file(s) ({len(saved)} available):\n")
-        _mcq_registry.display(saved)
-        print("\nEnter a number above, type a new file path, or 'm' to manage saved entries.")
-    else:
-        print("\nNo saved MCQ question files yet. Type a path to load one, "
-              "or create one first (option 4).")
-
-    if current:
-        prompt = f"Which file? (Enter to keep '{Path(current).name}') "
-    else:
-        prompt = "Which file? (blank to cancel) "
-    choice = input(prompt).strip()
-
-    if choice == "":
-        return current
-
-    if choice.lower() == 'm':
-        _mcq_manage_registry()
-        return mcq_choose_file(current)
-
-    if choice.isdigit() and saved:
-        idx = int(choice) - 1
-        if 0 <= idx < len(saved):
-            return saved[idx]['path']
-        print("⚠️ Invalid number.")
-        return None
-
-    # Otherwise treat input as a path (existing file only — use option 4 to create)
-    path = choice if choice.endswith(".txt") else choice + ".txt"
-    if not Path(path).exists():
-        print(f"⚠️ Could not find '{path}'. Use option 4 to create a new file.")
-        return None
-
-    resolved = str(Path(path).resolve())
-    if _mcq_registry.add(resolved):
-        print(f"✓ Added to registry: {resolved}")
-    return resolved
-
+# which has a similar name but a different purpose and signature).
 
 def mcq_choose_files(current=None):
     """
     Pick one OR MORE MCQ question files using the persistent _mcq_registry,
     so questions from several files can be combined into a single quiz.
 
-    Extends mcq_choose_file() with multi-file inputs while every existing
-    single-file input still works the same way:
+    Several files can be chosen at once; single-file input works too:
       <blank>      — keep current selection (or cancel if none)
       'm'          — manage saved entries (add/remove), then ask again
       'a'          — select every saved file
@@ -6689,7 +5641,6 @@ def mcq_choose_files(current=None):
 
     return chosen
 
-
 def _mcq_manage_registry():
     """Simple add/remove management loop for the MCQ file registry."""
     while True:
@@ -6704,7 +5655,6 @@ def _mcq_manage_registry():
                 _mcq_registry.remove(int(idx_raw) - 1)
         elif mc in ('done', 'd', ''):
             break
-
 
 def mcq_create_file():
     """Create a new, empty MCQ question file and register its path."""
@@ -6736,14 +5686,12 @@ def mcq_create_file():
     print("   Use 'Add a question' to fill it in.\n")
     return resolved
 
-
 class _McqQuestion(tuple):
     """(question, correct, [incorrect, ...]) that also remembers the file it came from."""
     def __new__(cls, question, correct, incorrect, source):
         item = super().__new__(cls, (question, correct, incorrect))
         item.source = source
         return item
-
 
 def mcq_load_questions(filename):
     """
@@ -6764,7 +5712,6 @@ def mcq_load_questions(filename):
     except FileNotFoundError:
         print(f"⚠️ Could not find '{filename}'.\n")
     return questions
-
 
 def mcq_add_question(filename):
     """Interactively add one MCQ question, append it to filename, and return it."""
@@ -6791,12 +5738,19 @@ def mcq_add_question(filename):
     incorrect = [w.replace("|", "/") for w in incorrect]
 
     line = "|".join([question, correct] + incorrect)
+    # A hand-written file often has no newline after its last line.  Add one first,
+    # or the new question is glued onto that line and both are ruined.
+    try:
+        with open(filename, "rb") as file:
+            file.seek(-1, os.SEEK_END)
+            open_last_line = file.read(1) not in (b"\n", b"\r")
+    except OSError:
+        open_last_line = False          # empty, or not created yet
     with open(filename, "a", encoding="utf-8") as file:
-        file.write(line + "\n")
+        file.write(("\n" if open_last_line else "") + line + "\n")
 
     print(f"✅ Question saved to {filename}!\n")
     return _McqQuestion(question, correct, incorrect, filename)
-
 
 def mcq_delete_question(questions):
     """Interactively delete one question from the file it came from; return the updated list."""
@@ -6854,7 +5808,6 @@ def mcq_delete_question(questions):
 
     return questions
 
-
 def _parse_mcq_choice(raw_answer, options):
     """
     Try to determine which option (0-based index) the model's raw text
@@ -6882,7 +5835,11 @@ def _parse_mcq_choice(raw_answer, options):
     def _mcq_quotes(opt, where):
         opt = opt.strip()
         if not any(c.isdigit() for c in opt):
-            return bool(opt) and opt.lower() in where.lower()
+            if not opt.isascii():        # scripts written without spaces: keep loose match
+                return opt.lower() in where.lower()
+            # whole words only: "No" is not in "nothing", "True" is not in "untrue"
+            return bool(opt) and re.search(r'(?<!\w)' + re.escape(opt) + r'(?!\w)',
+                                           where, re.IGNORECASE) is not None
         # A numeric option counts only as a whole value: "4" is not in "40" or "4.5",
         # and "4)" is a list label.
         return re.search(r'(?<![\w.\-/])' + re.escape(opt) + r'(?![\w)]|[.,/]\d)',
@@ -6900,7 +5857,7 @@ def _parse_mcq_choice(raw_answer, options):
         if 0 <= idx < n:
             return idx
 
-    m = re.match(r'\s*(\d+)\s*[.\):]', text)
+    m = re.match(r'\s*(\d+)\s*(?:\)|[.:](?!\d))', text)     # "3." yes, "3.14" no
     if m:
         idx = int(m.group(1)) - 1
         if 0 <= idx < n:
@@ -6911,7 +5868,8 @@ def _parse_mcq_choice(raw_answer, options):
     if quoted:
         return quoted[0] if len(quoted) == 1 else None   # two values named: don't guess
 
-    m = re.search(r'\b(\d+)\b', text)
+    # a whole number only: not a piece of 3.14, 10:30 or 1/2
+    m = re.search(r'(?<!\w)(?<!\d[.,:/])(\d+)(?!\w|[.,:/]\d)', text)
     if m:
         idx = int(m.group(1)) - 1
         if 0 <= idx < n:
@@ -6922,7 +5880,6 @@ def _parse_mcq_choice(raw_answer, options):
         return matches[0]
 
     return None
-
 
 def mcq_ask_llm_question(model, tokenizer, device, question_data,
                          q_num=None, total=None, log_fh=None):
@@ -7002,7 +5959,6 @@ def mcq_ask_llm_question(model, tokenizer, device, question_data,
         'is_correct': is_correct,
     }
 
-
 def _run_mcq_quiz_session(model, tokenizer, device, model_manager, model_name,
                           questions, source_file):
     """Run every loaded MCQ question against the model, tally the score,
@@ -7070,7 +6026,6 @@ def _run_mcq_quiz_session(model, tokenizer, device, model_manager, model_name,
             print(f"\n✓ Quiz log saved: {log_path}")
         except Exception:
             pass
-
 
 def run_mcq_quiz(model, tokenizer, device, model_manager, model_name):
     """
@@ -7159,7 +6114,6 @@ def run_mcq_quiz(model, tokenizer, device, model_manager, model_name):
             break
         else:
             print("❌ Invalid option. Please select 1-6.")
-
 
 def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_name,
                                 train_loader=None, lr=0.001):
@@ -7254,10 +6208,8 @@ def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_na
                     model_manager.save_model(model, model_name)
                     print(f"✓ Model saved after retraining: {model_name}")
 
-
-# ============================================================================
 # CLOUD TRAINING (Modal)  -  main-menu option 7
-# ============================================================================
+
 # Trains on a rented GPU in Modal (modal.com) instead of this computer.  The text and the
 # settings go up, training runs in the cloud with the same training code as a local run, and
 # the files come back into saved_models - so afterwards the model works exactly like one
@@ -7271,6 +6223,7 @@ def _ask_question_file_scoring(model, tokenizer, device, model_manager, model_na
 #
 # Needs:  pip install modal   and   modal setup   (once).  Modal is imported only here, so the
 # rest of the program does not need it.
+
 _CLOUD_SETTINGS_PATH    = Path("saved_models") / "cloud_settings.json"
 # USD per GPU-hour = Modal's per-second list price x 3600, from modal.com/pricing (19 Dec 2026).
 # Prices change and plans/regions differ, so every one of these can be edited in the menu.
@@ -7283,7 +6236,6 @@ _CLOUD_DEFAULT_SETTINGS = {'gpu': 'T4', 'gpu_count': 1, 'timeout_hours': 2.0, 'p
                            'prices': dict(_CLOUD_DEFAULT_PRICES)}
 _CLOUD_GPU_CHOICES      = ['T4', 'L4', 'A10G', 'L40S', 'A100', 'H100']
 _CLOUD_PY_VERSIONS      = ('3.9', '3.10', '3.11', '3.12', '3.13')
-
 
 def _cloud_load_settings():
     s = dict(_CLOUD_DEFAULT_SETTINGS)
@@ -7318,7 +6270,6 @@ def _cloud_load_settings():
         s['precision'] = 'fp32'
     return s
 
-
 def _cloud_save_settings(s):
     try:
         _CLOUD_SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -7327,13 +6278,11 @@ def _cloud_save_settings(s):
     except OSError as e:
         print(f"⚠️  Could not save the cloud settings: {e}")
 
-
 def _cloud_gpu_price(s):
     """USD per GPU-hour for the chosen GPU (0 for CPU only); None if no price is set for it."""
     if s['gpu'] == 'none':
         return 0.0
     return s['prices'].get(s['gpu'].upper())
-
 
 def _cloud_limits(s):
     """How long ONE cloud run may last, from the time limit and the price budget.
@@ -7369,7 +6318,6 @@ def _cloud_limits(s):
     out['text'] = f"stops by itself after about {_fmt_time(hard_s)} ({by}){cost_txt}"
     return out
 
-
 def _cloud_describe(s):
     if s['gpu'] == 'none':
         where = "CPU only"
@@ -7380,7 +6328,6 @@ def _cloud_describe(s):
     cap = f"${s['budget_usd']:.2f} budget" if s['budget_usd'] > 0 else "no price limit"
     return f"Modal - {where}, {s['precision']}, {s['timeout_hours']:g} h time limit, {cap}"
 
-
 def _cloud_compute_settings(s):
     """The option-7 style settings the cloud container should use."""
     if s['gpu'] == 'none':
@@ -7388,7 +6335,6 @@ def _cloud_compute_settings(s):
     n = s['gpu_count']
     return {'mode': 'multi' if n > 1 else 'single', 'gpu_ids': list(range(n)),
             'precision': s['precision'], 'fast_data': True}
-
 
 def _cloud_remote_train(payload, on_checkpoint=None):
     """Runs INSIDE the Modal container (and can be called on this computer for testing).
@@ -7473,7 +6419,6 @@ def _cloud_remote_train(payload, on_checkpoint=None):
         _TRAIN_EPOCH_HOOK = None
         shutil.rmtree(work, ignore_errors=True)
 
-
 def _cloud_remote_stream(payload):
     """Generator that runs INSIDE Modal: trains in a worker thread and yields every finished
     epoch's checkpoint as it happens, then the final result.  If the connection is slower
@@ -7514,7 +6459,6 @@ def _cloud_remote_stream(payload):
         raise RuntimeError(f"training failed in the cloud: {box['error']}")
     yield dict(kind='final', **box['result'])
 
-
 def _cloud_import_modal():
     try:
         import modal
@@ -7524,7 +6468,6 @@ def _cloud_import_modal():
         print("   Install it:   pip install modal")
         print("   Then sign in: modal setup      (once; opens your browser)")
         return None
-
 
 def _cloud_run(settings, payload, on_item):
     """Send one training job to Modal and wait for it, handing every epoch to on_item as it
@@ -7542,7 +6485,7 @@ def _cloud_run(settings, payload, on_item):
     final = None
     try:
         image = (modal.Image.debian_slim(python_version=py)
-                 .pip_install("torch", "numpy", "requests", "pillow", "matplotlib")
+                 .pip_install("torch", "numpy", "requests", "matplotlib")
                  .add_local_file(os.path.abspath(__file__), "/root/tiny_llm_program.py"))
         app = modal.App(settings['app_name'])
         extra = {}
@@ -7582,12 +6525,10 @@ def _cloud_run(settings, payload, on_item):
             print("   The hard time/price limit was reached.")
     return final
 
-
 def _cloud_write_atomic(path, data):
     part = path.with_name(path.name + '.part')
     part.write_bytes(data)
     os.replace(part, path)
-
 
 def _cloud_save_file(path, data, warned=None, keep_copy=False):
     """_cloud_write_atomic that never ends the run.  A file that cannot be written (the loss
@@ -7616,7 +6557,6 @@ def _cloud_save_file(path, data, warned=None, keep_copy=False):
                 print("      A copy could not be saved either.")
         return False
 
-
 def _cloud_apply_checkpoint(model_manager, model_name, item, tsm, warned=None):
     """Save one finished cloud epoch on this computer (backup, weights, loss log, state).
 
@@ -7637,7 +6577,6 @@ def _cloud_apply_checkpoint(model_manager, model_name, item, tsm, warned=None):
             print(f"   ⚠️  Could not update the session file ({type(e).__name__}).")
         print(f"   ⬇️  Epoch {item['epoch']} saved on this computer  (loss {item['loss']:.4f})")
     return saved
-
 
 def _cloud_save_result(model_manager, model_name, result, tsm):
     """Write the final files that came back into saved_models and update the session record.
@@ -7660,7 +6599,6 @@ def _cloud_save_result(model_manager, model_name, result, tsm):
     print(f"\n✓ Final files in {model_manager.model_dir}: " + ", ".join(sorted(kept)))
     return status
 
-
 def _cloud_ask(prompt, default, cast=float, minimum=None):
     raw = input(f"{prompt} (default {default}): ").strip()
     try:
@@ -7669,13 +6607,11 @@ def _cloud_ask(prompt, default, cast=float, minimum=None):
         v = default
     return default if (minimum is not None and v < minimum) else v
 
-
 def _cloud_cost_note(settings, seconds):
     per_hour = _cloud_limits(settings)['per_hour']
     if per_hour is None or not seconds:
         return ""
     return f"  (about ${per_hour * seconds / 3600.0:.2f} by your price settings)"
-
 
 def _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer, commit=None):
     """Run the job; every epoch is saved here as it arrives; then report what happened.
@@ -7732,7 +6668,6 @@ def _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer, 
         print(f"ℹ️  Could not print the summary ({type(e).__name__}); the files were saved.")
     print(f"\nUse it like any local model: Option 3 to generate, Option 2 to fine-tune.")
 
-
 def _cloud_confirm(settings, lim, text_chars, text_mb, extra=""):
     print(f"\nCloud    : {_cloud_describe(settings)}")
     print(f"Limit    : {lim['text']}")
@@ -7740,7 +6675,6 @@ def _cloud_confirm(settings, lim, text_chars, text_mb, extra=""):
     print(f"Uploading: {text_chars:,} characters ({text_mb:.1f} MB compressed){extra} - sent to Modal's servers")
     print("Prices are your own settings (Cloud settings > Prices & budget); Modal's bill is what counts.")
     return input("Start the cloud run? (y/n): ").strip().lower() == 'y'
-
 
 def _cloud_train_new(model_manager, settings):
     if _cloud_import_modal() is None:
@@ -7886,7 +6820,6 @@ def _cloud_resume(model_manager, settings):
                'hard_s': lim['hard_s'], 'soft_s': lim['soft_s']}
     _cloud_finish(model_manager, model_name, settings, payload, tsm, tokenizer)
 
-
 def _cloud_check_setup():
     print("\n" + "="*60)
     print("MODAL SETUP CHECK")
@@ -7901,7 +6834,6 @@ def _cloud_check_setup():
     else:
         print("⚠️  No Modal credentials found.  Run:  modal setup   (or set MODAL_TOKEN_ID and MODAL_TOKEN_SECRET)")
     print("The first cloud run is the real test: it will report any sign-in problem.")
-
 
 def _cloud_prices_menu(settings):
     """Price table and the budget limit (Cloud settings > 5)."""
@@ -7951,7 +6883,6 @@ def _cloud_prices_menu(settings):
             continue
         _cloud_save_settings(settings)
 
-
 def _cloud_settings_menu(settings):
     while True:
         print("\n" + "="*60)
@@ -7990,7 +6921,6 @@ def _cloud_settings_menu(settings):
             continue
         _cloud_save_settings(settings)
 
-
 def _cloud_menu(model_manager):
     """Main-menu option 7."""
     settings = _cloud_load_settings()
@@ -8018,10 +6948,8 @@ def _cloud_menu(model_manager):
         else:
             print("❌ Invalid option. Please select 1-5.")
 
-
-# ============================================================================
 # MAIN MENU
-# ============================================================================
+
 def _main_menu_session():
 
     print("\n" + "="*60)
@@ -8035,7 +6963,7 @@ def _main_menu_session():
 
     model_manager = ModelManager()
 
-    # ── Shared helpers ────────────────────────────────────────────────────────
+    # Shared helpers
     def _pick_saved_model(prompt="Select model: "):
         """Return model_name chosen from saved models, or None."""
         saved = model_manager.list_models_simple()
@@ -8078,7 +7006,6 @@ def _main_menu_session():
             return None, None       # load_model already reported that the weights file is missing
         print(f"✓ Loaded '{model_name}'  (vocab {tokenizer.vocab_size})")
         return model, tokenizer
-    # ─────────────────────────────────────────────────────────────────────────
 
     while True:
         print("\n" + "="*60)
@@ -8094,9 +7021,8 @@ def _main_menu_session():
         print("  8. Exit")
         choice = input("\nSelect option (1-8): ").strip()
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 1 — TRAIN A NEW MODEL
-        # ════════════════════════════════════════════════════════════════
+
         if choice == "1":
             print("\n" + "="*60)
             print("TRAIN A NEW MODEL")
@@ -8109,7 +7035,7 @@ def _main_menu_session():
 
             model_name = input("\nModel name: ").strip() or "default_model"
 
-            # ── Check for saved session / backup ──────────────────────
+            # Check for saved session / backup
             backup_path = model_manager.model_dir / f"{model_name}_backup.pt"
             tsm_check   = TrainingStateManager(model_name, model_dir=str(model_manager.model_dir))
             saved_state = tsm_check.load()
@@ -8150,16 +7076,15 @@ def _main_menu_session():
                         learning_rate=lr, device=device, model_manager=model_manager,
                         model_name=model_name, start_epoch=start_epoch,
                         checkpoint_interval=chk_interval, logger=logger,
-                        target_loss=target_loss, state_manager=tsm_check,
+                       target_loss=target_loss, state_manager=tsm_check,
                         weight_decay=adamw_wd)
                     print("\n⏸️  Paused." if paused else "\n✓ Complete!")
                     logger.display_summary()
                     if not paused:
                         _print_training_summary(model, tokenizer, model_name, tsm_check)
                     continue
-            # ──────────────────────────────────────────────────────────
 
-            # ── Never silently replace an existing model ──────────────
+            # Never silently replace an existing model
             # With a backup present, the "Resume?" prompt further down is the decision point;
             # without one, a new run can only replace what is already saved under this name.
             if not backup_path.exists() and not _overwrite_confirm(model_manager, model_name):
@@ -8273,9 +7198,8 @@ def _main_menu_session():
             if not paused:
                 _print_training_summary(model, tokenizer, model_name, tsm)
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 2 — FINE-TUNE EXISTING MODEL
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "2":
             while True:
                 print("\n" + "="*60)
@@ -8292,7 +7216,7 @@ def _main_menu_session():
                 print("  9. Back to main menu")
                 sub = input("\nSelect sub-option (1-9): ").strip()
 
-                # ── 2-1: MORE EPOCHS ─────────────────────────────────
+                # 2-1: MORE EPOCHS
                 if sub == "1":
                     print("\n" + "="*60)
                     print("FINE-TUNE: MORE EPOCHS")
@@ -8424,7 +7348,7 @@ def _main_menu_session():
                                                model_manager, model_name,
                                                train_loader=train_loader, lr=lr)
 
-                # ── 2-2: OLLAMA FEEDBACK LEARNING ────────────────────
+                # 2-2: OLLAMA FEEDBACK LEARNING
                 elif sub == "2":
                     print("\n" + "="*60)
                     print("OLLAMA MODEL-BASED FEEDBACK LEARNING")
@@ -8447,14 +7371,13 @@ def _main_menu_session():
                     finetune_with_ollama(model, tokenizer, device=device,
                                          model_manager=model_manager,
                                          model_name=model_name,
-                                         logger=TrainingLogger(model_name),
                                          user_context=rl_context)
 
                     # Optional question-file scoring after Ollama fine-tuning
                     _ask_question_file_scoring(model, tokenizer, device,
                                                model_manager, model_name)
 
-                # ── 2-3: RL WITH ALREADY-TRAINED LLM ─────────────────
+                # 2-3: RL WITH ALREADY-TRAINED LLM
                 elif sub == "3":
                     print("\n" + "="*60)
                     print("REINFORCEMENT FEEDBACK LEARNING (LLM as teacher)")
@@ -8491,7 +7414,7 @@ def _main_menu_session():
                     _ask_question_file_scoring(model, tokenizer, device,
                                                model_manager, model_name)
 
-                # ── 2-4: DATASET SCORING ─────────────────────────────────
+                # 2-4: DATASET SCORING
                 elif sub == "4":
                     print("\n" + "="*60)
                     print("SCORE MODEL ON DATASET")
@@ -8509,7 +7432,7 @@ def _main_menu_session():
                         model, tokenizer, device, model_manager, model_name
                     )
 
-                # ── 2-5: VALIDATE ─────────────────────────────────────
+                # 2-5: VALIDATE
                 elif sub == "5":
                     print("\n" + "="*60)
                     print("VALIDATE MODEL ON VALIDATION DATASET")
@@ -8531,7 +7454,7 @@ def _main_menu_session():
                         model_name, state_manager=tsm_val
                     )
 
-                # ── 2-6: TEST ─────────────────────────────────────────
+                # 2-6: TEST
                 elif sub == "6":
                     print("\n" + "="*60)
                     print("TEST MODEL ON TEST DATASET  (final benchmark)")
@@ -8549,7 +7472,7 @@ def _main_menu_session():
                         model, tokenizer, device, model_manager, model_name
                     )
 
-                # ── 2-7: TRAIN ON CONVERSATIONAL DATASET FILE ────────
+                # 2-7: TRAIN ON CONVERSATIONAL DATASET FILE
                 elif sub == "7":
                     print("\n" + "="*60)
                     print("TRAIN ON CONVERSATIONAL DATASET FILE")
@@ -8572,7 +7495,7 @@ def _main_menu_session():
                     _ask_question_file_scoring(model, tokenizer, device,
                                                model_manager, model_name)
 
-                # ── 2-8: MULTIPLE-CHOICE QUIZ ────────────────────────
+                # 2-8: MULTIPLE-CHOICE QUIZ
                 elif sub == "8":
                     model_name = _pick_saved_model("Model to quiz: ")
                     if not model_name:
@@ -8589,9 +7512,8 @@ def _main_menu_session():
                 else:
                     print("❌ Invalid sub-option. Please select 1-9.")
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 3 — LOAD AND GENERATE
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "3":
             print("\n" + "="*60)
             print("LOAD AND GENERATE")
@@ -8645,9 +7567,8 @@ def _main_menu_session():
             _ask_question_file_scoring(model, tokenizer, device,
                                        model_manager, model_name)
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 4 — EXPORT / SERVE MODEL FOR OLLAMA
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "4":
             print("\n" + "="*60)
             print("EXPORT / SERVE MODEL FOR OLLAMA")
@@ -8670,7 +7591,7 @@ def _main_menu_session():
                 continue
 
             if sub4 == "1":
-                # ── Start local Ollama-compatible server ──────────────
+                # Start local Ollama-compatible server
                 try:
                     port_raw = input(
                         "Port to listen on (default 11435, "
@@ -8715,38 +7636,34 @@ def _main_menu_session():
                     server.stop()
 
             elif sub4 == "2":
-                # ── Export package ────────────────────────────────────
+                # Export package
                 default_dir = f"ollama_export_{model_name}"
                 dir_raw = input(
                     f"Export folder (default: {default_dir}): "
                 ).strip()
                 export_dir = dir_raw if dir_raw else default_dir
-                export_model_for_ollama(model, tokenizer, model_name,
+                export_model_for_ollama(model, model_name,
                                         model_manager, export_dir=export_dir)
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 5 — LIST SAVED MODELS
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "5":
             model_manager.list_models()
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 6 — GPU / COMPUTE SETTINGS
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "6":
             _gpu_settings, _gpu_cfg = _gpu_settings_menu(_gpu_settings)
             device = _gpu_cfg['device']
             print(f"\nDevice: {_gpu_describe(_gpu_cfg)}")
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 7 — CLOUD TRAINING (MODAL)
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "7":
             _cloud_menu(model_manager)
 
-        # ════════════════════════════════════════════════════════════════
         # OPTION 8 — EXIT
-        # ════════════════════════════════════════════════════════════════
+
         elif choice == "8":
             print("\nGoodbye! 👋")
             break
@@ -8781,9 +7698,7 @@ def main_menu():
                 raise
             print("\n❌ That option failed (details above).  Returning to the main menu...")
 
-
-# ============================================================================
 # RUN THE PROGRAM
-# ============================================================================
+
 if __name__ == "__main__":
     main_menu()
