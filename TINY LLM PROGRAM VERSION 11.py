@@ -4263,7 +4263,10 @@ def _gguf_write_file(model, state, tokens, merges, chat_template, path, name):
     w.add_embedding_length(model.d_model)
     w.add_block_count(len(model.blocks))
     w.add_feed_forward_length(block.feedforward.fc1.out_features)
-    w.add_head_count(block.attention.num_heads)
+    w.add_head_count(block.attention.num_heads)               # query heads
+    w.add_head_count_kv(block.attention.num_heads)            # key/value heads
+    w.add_key_length(block.attention.d_k)
+    w.add_value_length(block.attention.d_k)
     w.add_layer_norm_eps(block.norm1.eps)
     w.add_tokenizer_model("gpt2")
     w.add_tokenizer_pre("gpt-2")
@@ -4357,6 +4360,41 @@ def _gguf_write_hf(model, state, tokens, merges, chat_template, folder):
                                        encoding='utf-8', newline='\n')
 
 
+def gguf_model_details(model, tokenizer):
+    """The figures that describe a GGUF-compatible model, as text lines."""
+    def count(*modules):
+        return sum(p.numel() for m in modules for p in m.parameters())
+
+    blocks = model.blocks
+    heads  = blocks[0].attention.num_heads
+    size   = blocks[0].attention.d_k
+    total  = count(model)
+    table  = GGUF_CONTEXT * model.d_model      # positions: stored in the file, never trained
+    rows = [
+        ("Architecture",       "GPT-2 (gpt2)"),
+        ("Layers",             f"{len(blocks)}"),
+        ("Query heads",        f"{heads} per layer"),
+        ("Key/value heads",    f"{heads} per layer (one for each query head)"),
+        ("Head size",          f"{size}  (query, key and value are {heads * size} wide)"),
+        ("Embedding size",     f"{model.d_model}"),
+        ("Feed-forward size",  f"{blocks[0].feedforward.fc1.out_features} (GELU)"),
+        ("Normalisation",      "LayerNorm, before attention and feed-forward"),
+        ("Context length",     f"{GGUF_CONTEXT} tokens"),
+        ("Vocabulary",         f"{tokenizer.vocab_size} tokens "
+                               f"(256 bytes + {tokenizer.vocab_size - 256} BPE merges)"),
+        ("Number format",      "float32 (not quantised)"),
+        ("Trained parameters", f"{total:,}"),
+        ("  token embedding",  f"{count(model.embedding):,}"),
+        ("  attention",        f"{count(*[b.attention for b in blocks]):,}"),
+        ("  feed-forward",     f"{count(*[b.feedforward for b in blocks]):,}"),
+        ("  normalisation",    f"{count(model.final_norm, *[n for b in blocks for n in (b.norm1, b.norm2)]):,}"),
+        ("  output layer",     f"{count(model.output):,}"),
+        ("Position table",     f"{table:,}  (fixed, not trained)"),
+        ("Total in the file",  f"{total + table:,}  (the number Ollama reports)"),
+    ]
+    return [f"{label:<19}: {value}" for label, value in rows]
+
+
 def gguf_export_model(model, tokenizer, model_name, folder, qa_format=False):
     """Write <name>.gguf, <name>.Modelfile, <name>-hf/ and <name>-README.txt into *folder*.
 
@@ -4390,6 +4428,10 @@ def gguf_export_model(model, tokenizer, model_name, folder, qa_format=False):
     modelfile.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
     print(f"✓ Ollama Modelfile   → {modelfile}")
 
+    details = gguf_model_details(model, tokenizer)
+    details.append(f"{'GGUF file size':<19}: {gguf_path.stat().st_size / 1024 ** 2:.2f} MB")
+    details = "\n".join("    " + line for line in details)
+
     readme = folder / f"{stem}-README.txt"
     readme.write_text(f"""GGUF export of '{model_name}'
 Chat format: {'Q: ... A:' if qa_format else 'plain text'}
@@ -4400,6 +4442,7 @@ Run these from inside this folder:
 Ollama
     ollama create {stem} -f {stem}.Modelfile
     ollama run {stem}
+    ollama show -v {stem}        (lists what is stored in the file)
 
 LM Studio   (--copy keeps your file here; without it the file is moved)
     lms import --copy {stem}.gguf
@@ -4409,8 +4452,12 @@ llama.cpp
 
 vLLM        (Linux, or WSL on Windows)
     vllm serve ./{stem}-hf
+
+Model details
+{details}
 """, encoding='utf-8')
     print(f"✓ Run commands       → {readme}")
+    print(f"\n📋 Model details\n{details}")
     print(f"\n📦 GGUF export complete: {folder.resolve()}")
 
 
