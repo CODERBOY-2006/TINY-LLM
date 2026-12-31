@@ -13,67 +13,8 @@ from pathlib import Path
 from datetime import datetime
 import requests
 
-# CONFIGURATION AND PREFERENCE MANAGER
-
-class ConfigManager:
-    """Manages user preferences and configurations"""
-    
-    def __init__(self, model_name, model_dir="saved_models"):
-        self.model_name = model_name
-        self.model_dir = Path(model_dir)
-        self.model_dir.mkdir(exist_ok=True)
-        self.config_file = self.model_dir / f"{model_name}_config.json"
-        self.config = self.load_config()
-    
-    def load_config(self):
-        """Load configuration from file"""
-        if self.config_file.exists():
-            try:
-                with open(self.config_file, 'r') as f:
-                    return json.load(f)
-            except:
-                return self.default_config()
-        return self.default_config()
-    
-    def default_config(self):
-        """Create default configuration"""
-        return {
-            'model_name': self.model_name,
-            'last_question_folder': None,
-            'use_question_folder': False,
-            'question_folder_path': None,
-            'total_questions_loaded': 0,
-            'last_updated': str(datetime.now())
-        }
-    
-    def save_config(self):
-        """Save configuration to file"""
-        self.config['last_updated'] = str(datetime.now())
-        with open(self.config_file, 'w') as f:
-            json.dump(self.config, f, indent=2)
-    
-    def set_question_folder(self, folder_path):
-        """Set and remember question folder"""
-        if Path(folder_path).exists() and Path(folder_path).is_dir():
-            self.config['question_folder_path'] = str(folder_path)
-            self.config['use_question_folder'] = True
-            self.save_config()
-            return True
-        return False
-    
-    def get_question_folder(self):
-        """Get remembered question folder"""
-        folder = self.config.get('question_folder_path')
-        if folder and Path(folder).exists():
-            return folder
-        return None
-
-
 class OllamaDataGenerator:
-    """Generates training data using Ollama models"""
-    
-    def __init__(self, ollama_validator):
-        self.validator = ollama_validator
+    """Reads @question@ files for Ollama fine-tuning."""
     
     @staticmethod
     def extract_questions_from_file(file_path):
@@ -100,119 +41,6 @@ class OllamaDataGenerator:
             print(f"❌ Error reading file: {e}")
             return []
     
-    def generate_answers(self, questions, user_context="", log_path=None):
-        """Generate answers for questions using Ollama.
-
-        user_context : optional free-form instruction injected into every prompt.
-        log_path     : if given, a log file is created immediately and each
-                       Q&A pair is appended as it arrives so no results are
-                       lost even when some questions fail.
-
-        Uses OllamaValidator.ask_question() which streams the response and
-        retries on timeout — much more robust than the old validate_text() call.
-        """
-        qa_pairs = []
-
-        if not self.validator.available or not self.validator.model:
-            print("❌ Ollama not available or no model selected")
-            return []
-
-        print(f"\n🔄 Generating answers using Ollama model: {self.validator.model}")
-        print(f"📝 Total questions to process: {len(questions)}")
-        if user_context.strip():
-            print(f"📋 Context: {user_context[:80]}{'…' if len(user_context) > 80 else ''}")
-
-        # Open log file IMMEDIATELY so it exists even if all calls fail
-        log_fh = None
-        if log_path:
-            try:
-                Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-                log_fh = open(log_path, 'w', encoding='utf-8')
-                log_fh.write(
-                    f"# Ollama Answer Log — {datetime.now():%Y-%m-%d %H:%M:%S}\n"
-                    f"# Model   : {self.validator.model}\n"
-                    f"# Context : {user_context.strip() or '(none)'}\n"
-                    f"# Questions: {len(questions)}\n"
-                    f"{'='*60}\n\n"
-                )
-                log_fh.flush()
-                print(f"📄 Log file : {log_path}")
-            except Exception as log_err:
-                print(f"⚠️  Could not create log file: {log_err}")
-                log_fh = None
-        print()
-
-        for idx, question in enumerate(questions, 1):
-            q_preview = question[:60] + ("…" if len(question) > 60 else "")
-            print(f"[{idx}/{len(questions)}] Q: {q_preview}", end=" ", flush=True)
-
-            try:
-                answer = self.validator.ask_question(
-                    question, context=user_context
-                )
-            except Exception as exc:
-                answer = None
-                print(f"❌ (error: {str(exc)[:40]})")
-
-            if answer:
-                qa_pairs.append({'question': question, 'answer': answer, 'index': idx})
-                print("✓")
-            else:
-                print("❌ (no response)")
-
-            # Write this result to log immediately — regardless of success
-            if log_fh:
-                try:
-                    status = "✓" if answer else "✗ no response"
-                    log_fh.write(f"[{idx}/{len(questions)}] {status}\n")
-                    log_fh.write(f"Q: {question}\n")
-                    log_fh.write(f"A: {answer if answer else '(no response)'}\n\n")
-                    log_fh.flush()
-                except Exception:
-                    pass   # never let log I/O kill the generation loop
-
-        # Close log with summary footer
-        if log_fh:
-            try:
-                log_fh.write(
-                    f"\n{'='*60}\n"
-                    f"# Summary: {len(qa_pairs)}/{len(questions)} answers generated\n"
-                )
-                log_fh.close()
-                print(f"\n✓ Log written: {log_path}")
-            except Exception:
-                pass
-
-        return qa_pairs
-    
-    def format_for_training(self, qa_pairs):
-        """Format Q&A pairs as training text"""
-        training_text = ""
-        
-        for pair in qa_pairs:
-            training_text += f"Q: {pair['question']}\nA: {pair['answer']}\n\n"
-        
-        return training_text
-    
-    @staticmethod
-    def save_generated_data(qa_pairs, output_file):
-        """Save generated Q&A pairs to file"""
-        try:
-            with open(output_file, 'w', encoding='utf-8') as f:
-                f.write("# Generated Training Data from Ollama\n\n")
-                
-                for idx, pair in enumerate(qa_pairs, 1):
-                    f.write(f"## Question {idx}\n")
-                    f.write(f"Q: {pair['question']}\n")
-                    f.write(f"A: {pair['answer']}\n\n")
-            
-            return True
-        
-        except Exception as e:
-            print(f"❌ Error saving file: {e}")
-            return False
-
-
 class QuestionFormatter:
     """Helps format questions with @ delimiters"""
     
@@ -493,62 +321,6 @@ class OllamaValidator:
         return None
 
     
-# FEEDBACK AND SELF-IMPROVEMENT SYSTEM (would be removed in version 12)
-
-class FeedbackCollector:
-    """Collects and manages feedback for model improvement"""
-    
-    def __init__(self, model_name):
-        self.model_name = model_name
-        self.feedback_data = []
-        self.scores = []
-        self.low_score_threshold = 6.0  # Score below 6/10 is considered low
-    
-    def add_feedback(self, question, answer, score, evaluator_comment):
-        """Record an answer with its evaluation score"""
-        self.feedback_data.append({
-            'question': question,
-            'answer': answer,
-            'score': score,
-            'comment': evaluator_comment
-        })
-        self.scores.append(score)
-    
-    def get_low_scoring_answers(self):
-        """Get answers that scored below threshold"""
-        low_scores = [
-            item for item in self.feedback_data 
-            if item['score'] < self.low_score_threshold
-        ]
-        return low_scores
-    
-    def get_statistics(self):
-        """Get feedback statistics"""
-        if not self.scores:
-            return {
-                'total_answers': 0,
-                'average_score': 0,
-                'low_score_count': 0,
-                'high_score_count': 0
-            }
-        
-        return {
-            'total_answers': len(self.scores),
-            'average_score': sum(self.scores) / len(self.scores),
-            'low_score_count': len([s for s in self.scores if s < self.low_score_threshold]),
-            'high_score_count': len([s for s in self.scores if s >= self.low_score_threshold]),
-            'min_score': min(self.scores),
-            'max_score': max(self.scores)
-        }
-    
-    def export_training_data(self):
-        """Convert feedback data to training format"""
-        training_text = ""
-        for item in self.feedback_data:
-            # Format: Question: ... Answer: ...
-            training_text += f"Q: {item['question']}\nA: {item['answer']}\n\n"
-        return training_text
-
 # EVALUATION-REPLY PARSING  (turns Ollama's judge reply into a score)
 
 # Ollama answers in many shapes: JSON, "SCORE: 8/10", "[SCORE: 8/10] ...",
@@ -777,37 +549,6 @@ class TrainingLogger:
         with open(self.metadata_file, 'w') as f:
             json.dump(self.metadata, f, indent=2)
     
-    def log_qa(self, question, answer, score=None, source="general"):
-        """Log a Q&A pair with optional score"""
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        
-        log_entry = f"""
-{'='*80}
-TIMESTAMP: {timestamp}
-SOURCE: {source}
-{'='*80}
-
-QUESTION:
-{question}
-
-ANSWER:
-{answer}
-"""
-        
-        if score is not None:
-            log_entry += f"\nSCORE: {score:.1f}/10\n"
-        
-        log_entry += f"{'='*80}\n"
-        
-        try:
-            with open(self.qa_log_file, 'a', encoding='utf-8') as f:
-                f.write(log_entry)
-            
-            self.metadata['total_qa_logged'] += 1
-            self.save_metadata()
-        except Exception as e:
-            print(f"⚠️  Error logging Q&A: {e}")
-    
     def log_training_session(self, epochs, learning_rate, batch_size, 
                             initial_loss=None, final_loss=None, session_type="training"):
         """Log a training session"""
@@ -878,97 +619,6 @@ Total Epochs (Cumulative): {self.metadata['total_epochs_trained']}
     def get_question_folder(self):
         """Get the saved question folder path"""
         return self.metadata.get('question_folder', None)
-
-# QUESTION LOADER FOR AUTOMATED EVALUATION
-
-class QuestionLoader:
-    """Load questions from folders/files for automated evaluation"""
-    
-    @staticmethod
-    def extract_questions_from_file(file_path):
-        """Extract questions from a text file"""
-        questions = []
-        try:
-            with open(file_path, 'r', encoding='utf-8') as f:
-                content = f.read()
-            
-            # Try multiple question formats
-            # Format 1: One question per line
-            lines = [line.strip() for line in content.split('\n') if line.strip()]
-            
-            # Filter for lines that look like questions (end with ?)
-            for line in lines:
-                if line.endswith('?') and len(line) > 5:  # Minimum question length
-                    questions.append(line)
-            
-            # If no "?" questions found, split by common separators
-            if not questions:
-                # Format 2: Questions separated by numbers (1. 2. 3. etc)
-                pattern = r'\d+\.\s*(.+?)(?=\d+\.|$)'
-                matches = re.findall(pattern, content, re.DOTALL)
-                for match in matches:
-                    q = match.strip().split('\n')[0]  # First line of each numbered item
-                    if len(q) > 5:
-                        questions.append(q)
-            
-            # If still no questions, treat each paragraph as a question
-            if not questions:
-                paragraphs = content.split('\n\n')
-                for para in paragraphs:
-                    para = para.strip()
-                    if len(para) > 10:  # Minimum length
-                        # Take first sentence
-                        sentence = para.split('\n')[0].split('.')[0]
-                        if len(sentence) > 5:
-                            questions.append(sentence + '?')
-            
-            return questions
-        except Exception as e:
-            print(f"⚠️  Error reading {file_path}: {e}")
-            return []
-    
-    @staticmethod
-    def load_questions_from_folder(folder_path):
-        """Load all questions from a folder"""
-        folder_path = Path(folder_path)
-        
-        if not folder_path.exists() or not folder_path.is_dir():
-            print(f"❌ Folder not found: {folder_path}")
-            return []
-        
-        all_questions = []
-        
-        # Load from all text files in folder
-        for file_path in sorted(folder_path.glob('**/*.txt')):
-            questions = QuestionLoader.extract_questions_from_file(file_path)
-            if questions:
-                all_questions.extend(questions)
-                print(f"  ✓ {file_path.name}: {len(questions)} questions")
-        
-        # Also try markdown files
-        for file_path in sorted(folder_path.glob('**/*.md')):
-            questions = QuestionLoader.extract_questions_from_file(file_path)
-            if questions:
-                all_questions.extend(questions)
-                print(f"  ✓ {file_path.name}: {len(questions)} questions")
-        
-        return all_questions
-
-    @staticmethod
-    def validate_folder(folder_path):
-        """Check that a folder exists and holds .txt / .md question files.
-        Returns (is_valid, message) — same contract as QuestionFormatter.validate_folder,
-        but searches subfolders like load_questions_from_folder() does."""
-        folder = Path(folder_path)
-        if not folder.exists():
-            return False, "Folder does not exist"
-        if not folder.is_dir():
-            return False, "Path is not a directory"
-        text_files = list(folder.glob('**/*.txt')) + list(folder.glob('**/*.md'))
-        if not text_files:
-            return False, "No .txt or .md files found in folder"
-        return True, f"Found {len(text_files)} text file(s)"
-
 
 class PositionalEncoding(nn.Module):
     def __init__(self, d_model, max_len=100):
@@ -1193,22 +843,6 @@ class CharTokenizer:
         Out-of-range indices are skipped rather than raising a KeyError.
         """
         return ''.join(self.idx_to_char[i] for i in indices if i in self.idx_to_char)
-
-    def encode_prompt(self, text):
-        """Encode a generation prompt -> (token_ids, n_unknown).
-
-        Unlike encode(), an unknown character is replaced by a space token
-        instead of being dropped, so the prompt keeps its length.
-        """
-        space = self.char_to_idx.get(' ', 0)
-        ids, unknown = [], 0
-        for c in text:
-            if c in self.char_to_idx:
-                ids.append(self.char_to_idx[c])
-            else:
-                ids.append(space)
-                unknown += 1
-        return ids, unknown
 
     def sanitize(self, text):
         """Return a copy of *text* with every out-of-vocabulary character removed.
@@ -1472,11 +1106,6 @@ class BPETokenizer:
             for chunk in chunk_list:
                 out.extend(enc(chunk))
         return out
-
-    def encode_prompt(self, text):
-        """Return (token_ids, n_unknown).  Byte-level BPE has no unknown
-        characters, so n_unknown is always 0."""
-        return self.encode(text), 0
 
     def decode(self, indices):
         """Decode token ids back to text.  Out-of-range ids are skipped;
@@ -2998,28 +2627,185 @@ def train_model(model, train_loader, num_epochs=10, learning_rate=0.001,
     return should_pause
 
 
+# ASK-AND-CORRECT PAIRS  (fine-tune sub-option 2)
+# Every question you ask is saved with Ollama's answer in saved_models/<model>_ollama_pairs.txt:
+#     Input: <question>
+#     Output: <Ollama's answer>
+# Training shows the model "Q: <question>\nA:" and scores it only on the answer that
+# follows, so it learns to predict the output from the input.
+
+def _ofb_save_pair(path, question, answer):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'a', encoding='utf-8') as f:
+        f.write(f"Input: {question}\nOutput: {answer}\n\n")
+
+def _ofb_load_pairs(path):
+    """{question: answer} from the pairs file.  A question asked again keeps its latest answer."""
+    pairs, question = {}, None
+    if path.exists():
+        with open(path, 'r', encoding='utf-8-sig') as f:
+            for line in f:
+                if line.startswith('Input:'):
+                    question = line[6:].strip()
+                elif line.startswith('Output:') and question:
+                    if line[7:].strip():
+                        pairs[question] = line[7:].strip()
+                    question = None
+    return pairs
+
+def _ofb_encode(tokenizer, question, answer):
+    """Token ids of one pair, and how many of them belong to the question part."""
+    prompt = tokenizer.encode(f"Q: {question}\nA:")
+    return prompt + tokenizer.encode(f" {answer}\n\n"), len(prompt)
+
+def _ofb_context(model):
+    return model.pos_encoding.pe.size(1)     # tokens the model reads at once
+
+def _ofb_predict(model, tokenizer, question, device):
+    """The output the model predicts for this input (its most likely token at every step)."""
+    text = _generate_short_answer(
+        model, tokenizer, f"Q: {question}\nA:", device, max_length=_ofb_context(model),
+        temperature=1.0, top_k=1, repetition_penalty=1.0, min_new_chars=10**9)
+    return text.split('\n')[0].strip()
+
+def _ofb_correct_answer(validator, question, model_answer, max_chars, user_context=""):
+    """Ollama checks the model's answer and replies with the correct one.
+
+    Returns (answer on one line or None, True / False / None for "the model was right").
+    """
+    short = f"one short sentence of at most {max_chars} characters"
+    reply = validator.ask_question(
+        f"{question}\n\nA small model answered: {model_answer or '(nothing)'}\n"
+        f"Check that answer, then reply with JSON only: "
+        f'{{"correct": true or false, "answer": "<the correct answer, {short}>"}}',
+        context=user_context, options={"temperature": 0.1}, fmt="json")
+    if reply is None:                             # Ollama unreachable: don't retry again
+        return None, None
+    try:
+        data = dict(json.loads(reply))
+    except (TypeError, ValueError):
+        data = {}
+    answer = data.get('answer')
+    answer = "" if answer is None or isinstance(answer, (dict, list)) else " ".join(str(answer).split())
+    right = data.get('correct')
+    right = None if right is None else str(right).strip().lower() == 'true'
+    if not answer or len(answer) > max_chars:     # unusable, or too long to learn: ask for it alone
+        plain = validator.ask_question(
+            f"{question}\n\nReply with the answer only, in {short}.",
+            context=user_context, options={"temperature": 0.1})
+        plain = " ".join((plain or "").split())
+        if plain and (not answer or len(plain) < len(answer)):
+            answer = plain
+    return answer or None, right
+
+def _ofb_ask(model, tokenizer, validator, device, question, user_context, pairs_file):
+    """One question: the model answers, Ollama checks it, the correct answer is saved."""
+    mine = _ofb_predict(model, tokenizer, question, device)
+    print(f"  🤖 Your model : {mine or '(no output)'}")
+    ctx, prompt = _ofb_context(model), f"Q: {question}\nA:"
+    n_prompt  = len(tokenizer.encode(prompt))
+    room      = ctx - n_prompt - 2                   # tokens left for the answer
+    max_chars = max(10, int(room * len(prompt) / max(1, n_prompt)))
+    answer, right = _ofb_correct_answer(validator, question, mine, max_chars, user_context)
+    if answer is None:
+        print("  ❌ No answer from Ollama — nothing saved.")
+        return False
+    if right is not None:
+        print("  ✅ Ollama says your model was right" if right
+              else "  ❌ Ollama says your model was wrong")
+    print(f"  🦙 Ollama     : {answer}")
+    _ofb_save_pair(pairs_file, question, answer)
+    used = len(_ofb_encode(tokenizer, question, answer)[0]) - 1
+    print("  💾 Saved" if used <= ctx else
+          f"  💾 Saved, but too long to train on ({used} tokens, this model reads {ctx}).")
+    return True
+
+def _ofb_questions_from_file():
+    path = os.path.expanduser(input("Enter path to question file: ").strip())
+    if not os.path.isfile(path):
+        print(f"❌ File not found: {path}")
+        return []
+    is_valid, message = QuestionFormatter.validate_question_file(path)
+    if not is_valid:
+        print(f"❌ Invalid file format: {message}")
+        return []
+    print(f"✓ {message}")
+    return [" ".join(q.split()) for q in OllamaDataGenerator.extract_questions_from_file(path)]
+
+class _OfbPairDataset(Dataset):
+    """One example per pair.  x is "Q: … A: answer"; y is the next token, but only where
+    that token is part of the answer (-100 elsewhere, which the loss skips)."""
+
+    def __init__(self, encoded):                     # [(token ids, question-part length)]
+        width  = max(len(ids) for ids, _ in encoded) - 1
+        self.x = torch.zeros(len(encoded), width, dtype=torch.long)
+        self.y = torch.full((len(encoded), width), -100, dtype=torch.long)
+        for row, (ids, n_prompt) in enumerate(encoded):
+            self.x[row, :len(ids) - 1]             = torch.tensor(ids[:-1])
+            self.y[row, n_prompt - 1:len(ids) - 1] = torch.tensor(ids[n_prompt:])
+
+    def __len__(self):
+        return len(self.x)
+
+    def __getitem__(self, row):
+        return self.x[row], self.y[row]
+
+def _ofb_train(model, tokenizer, device, model_manager, model_name, pairs_file,
+               batch_size, settings, logger):
+    """Fine-tune on every saved pair, then show what the model now predicts.
+    Returns True if training ran to the end."""
+    ctx, encoded, used, skipped = _ofb_context(model), [], [], 0
+    for question, answer in _ofb_load_pairs(pairs_file).items():
+        ids, n_prompt = _ofb_encode(tokenizer, question, answer)
+        if n_prompt and tokenizer.encode(answer) and len(ids) - 1 <= ctx:
+            encoded.append((ids, n_prompt))
+            used.append((question, answer))
+        else:
+            skipped += 1
+    if skipped:
+        print(f"⚠️  Skipping {skipped} pair(s): longer than this model's {ctx} tokens, "
+              f"or no characters it knows.")
+    if not encoded:
+        print("❌ No pairs to train on yet.")
+        return False
+    tokenizer.sanitize("".join(f"Q: {q}\nA: {a}\n\n" for q, a in used))  # names characters it can't learn
+    print(f"\n🏋️  Training on {len(used)} input → output pair(s)")
+    loader = DataLoader(_OfbPairDataset(encoded), batch_size=batch_size, shuffle=True)
+    if train_model(model, loader, device=device, model_manager=model_manager,
+                   model_name=model_name, logger=logger, **settings):
+        print("\n⏸️  Training paused. Your pairs are saved, so you can train on them again.")
+        return False
+    shown, exact = used[-10:], 0
+    print(f"\n📊 What your model now predicts (latest {len(shown)} of {len(used)}):")
+    for question, answer in shown:
+        got  = _ofb_predict(model, tokenizer, question, device)
+        want = tokenizer.decode(tokenizer.encode(answer)).strip()
+        exact += got == want
+        print(f"  {'✅' if got == want else '❌'} {question}  →  {got or '(no output)'}")
+    print(f"  {exact}/{len(shown)} match Ollama's answer exactly")
+    return True
+
 def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
                         model_name="my_model", user_context=""):
-    """Fine-tune model using data generated from Ollama.
+    """Fine-tune by asking questions, with an Ollama model as the teacher.
 
-    Step order (new):
+    Step order:
       1. Check Ollama + pick model
       2. Collect ALL training config (epochs, LR, batch, checkpoint, early-stop)
       3. Show config summary and confirm
-      4. Load & validate question file
-      5. Generate answers (with live log)
-      6. Save Q&A data
-      7. Fine-tune
+      4. Ask questions: your model answers, Ollama checks it and replies with the
+         correct answer, and the pair is saved to <model>_ollama_pairs.txt
+      5. 'train' / 'done': the model learns to predict each Output from its Input
     """
     print("\n" + "="*60)
     print("🤖 OLLAMA-POWERED FINE-TUNING")
     print("="*60)
     print("\n📋 How it works:")
-    print("  1. Pick an Ollama model to generate answers")
+    print("  1. Pick an Ollama model to check your model's answers")
     print("  2. Set all training parameters up-front")
-    print("  3. Load your question file")
-    print("  4. Ollama generates answers → fine-tuning data")
-    print("  5. Fine-tune your model")
+    print("  3. Ask questions — Ollama replies with the correct answer")
+    print("  4. Each question (Input) and answer (Output) is saved to a .txt file")
+    print("  5. Your model is trained to predict the Output from the Input")
     print("\n⚠️  Requires: Ollama server running locally\n")
 
     # Step 1: Check Ollama & select model
@@ -3069,11 +2855,11 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
             except ValueError:
                 print("  ⚠️  Please enter a number (e.g. 0.0005).")
 
-    epochs             = _ask_int  ("Epochs",                               10)
-    batch_size         = _ask_int  ("Batch size",                            2)
-    lr                 = _ask_float("Learning rate",                    0.0005)
+    epochs             = _ask_int  ("Epochs",                              200)
+    batch_size         = _ask_int  ("Batch size",                            4)
+    lr                 = _ask_float("Learning rate",                     0.003)
     adamw_wd           = _adamw_ask_weight_decay()
-    checkpoint_interval = _ask_int ("Save checkpoint every N epochs",        2)
+    checkpoint_interval = _ask_int ("Save checkpoint every N epochs",       50)
 
     # Early stopping
 
@@ -3110,116 +2896,49 @@ def finetune_with_ollama(model, tokenizer, device='cpu', model_manager=None,
         print("↩️  Cancelled — returning to menu.")
         return
 
-    # Step 4: Load & validate question file
+    # Step 4: Ask questions.  Ollama checks each answer and gives the correct one
+    pairs_file = model_manager.model_dir / f"{model_name}_ollama_pairs.txt"
     print("\n" + "="*60)
-    print("📝 LOAD QUESTION FILE")
+    print("💬 ASK YOUR QUESTIONS")
     print("="*60)
-    print("\nQuestion file format:")
-    print("  @Question 1@")
-    print("  @Question 2@")
-    print("  @Question 3@")
-    print("\nUse @ symbols to mark start/end of each question.\n")
+    print(f"Pairs file: {pairs_file}  ({len(_ofb_load_pairs(pairs_file))} saved so far)")
+    print("\nType a question, or one of:")
+    print("  file    ask every question in an @question@ file")
+    print("  train   train now, then keep asking")
+    print("  done    train on anything new, then finish")
+    print("  quit    finish without training")
+    if not tokenizer.encode("\n"):
+        print("\n⚠️  This model's vocabulary has no newline, so it can't learn where an answer ends.")
 
-    file_path = input("Enter path to question file: ").strip()
-    file_path = os.path.expanduser(file_path)
+    ft_logger = TrainingLogger(model_name)
+    settings  = dict(num_epochs=epochs, learning_rate=lr, weight_decay=adamw_wd,
+                     checkpoint_interval=checkpoint_interval, target_loss=target_loss)
+    new_pairs, trained = 0, False
 
-    if not Path(file_path).exists():
-        print(f"❌ File not found: {file_path}")
-        return
+    while True:
+        entry   = " ".join(input("\n❓ Question: ").split())
+        command = entry.lower()
+        if not entry:
+            continue
+        if command == 'quit':
+            break
+        if command == 'train' or (command == 'done' and new_pairs):
+            if _ofb_train(model, tokenizer, device, model_manager, model_name, pairs_file,
+                          batch_size, settings, ft_logger):
+                new_pairs, trained = 0, True
+        if command == 'done':
+            break
+        if command == 'train':
+            continue
+        for question in (_ofb_questions_from_file() if command == 'file' else [entry]):
+            if command == 'file':
+                print(f"\n  ❓ {question}")
+            new_pairs += _ofb_ask(model, tokenizer, validator, device, question,
+                                  user_context, pairs_file)
 
-    is_valid, message = QuestionFormatter.validate_question_file(file_path)
-    if not is_valid:
-        print(f"❌ Invalid file format: {message}")
-        return
-    print(f"✓ {message}")
-
-    questions = OllamaDataGenerator.extract_questions_from_file(file_path)
-    if not questions:
-        print("❌ No questions found in file")
-        return
-    print(f"✓ Extracted {len(questions)} questions")
-
-    # Step 5: Generate answers
-    print("\n" + "="*60)
-    print("🔄 GENERATING ANSWERS WITH OLLAMA")
-    print("="*60)
-
-    _ts      = datetime.now().strftime('%Y%m%d_%H%M%S')
-    log_path = model_manager.model_dir / f"{model_name}_ollama_answers_{_ts}.log"
-
-    generator = OllamaDataGenerator(validator)
-    qa_pairs  = generator.generate_answers(
-        questions, user_context=user_context, log_path=str(log_path)
-    )
-
-    if not qa_pairs:
-        print(f"❌ No Q&A pairs generated — check the log: {log_path}")
-        return
-    print(f"\n✓ Generated {len(qa_pairs)}/{len(questions)} Q&A pairs")
-
-    # Step 6: Save generated data
-    print("\n" + "="*60)
-    print("💾 SAVING GENERATED DATA")
-    print("="*60)
-
-    generated_file = model_manager.model_dir / f"generated_training_{_ts}.txt"
-    generator.save_generated_data(qa_pairs, str(generated_file))
-    print(f"✓ Training data saved : {generated_file}")
-    print(f"✓ Answer log saved    : {log_path}")
-
-    training_text = generator.format_for_training(qa_pairs)
-
-    # Step 7: Fine-tune
-    print("\n" + "="*60)
-    print("🏋️  FINE-TUNING IN PROGRESS")
-    print("="*60 + "\n")
-
-    # Sanitize: Ollama may return accented letters, curly quotes, or other
-    # unicode characters that were never in the original training vocabulary.
-    # tokenizer.sanitize() strips those characters and warns which ones were
-    # removed, so training never crashes with a KeyError.
-    print("Sanitizing generated text against vocabulary…")
-    training_text = tokenizer.sanitize(training_text)
-
-    if not training_text.strip():
-        print("❌ After sanitization the training text is empty.")
-        print("   All Ollama output contained characters outside the model vocabulary.")
-        print("   Try training the base model on richer text so its vocabulary is larger.")
-        return
-
-    dataset      = TextDataset(training_text, tokenizer, seq_len=32)
-    if len(dataset) == 0:
-        print(f"❌ Generated text is too short to fine-tune on: only {len(dataset.tokens)} "
-              f"tokens (need at least 33).")
-        return
-    train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    ft_logger    = TrainingLogger(model_name)
-
-    paused = train_model(
-        model, train_loader,
-        num_epochs=epochs,
-        learning_rate=lr,
-        weight_decay=adamw_wd,
-        device=device,
-        model_manager=model_manager,
-        model_name=model_name,
-        checkpoint_interval=checkpoint_interval,
-        logger=ft_logger,
-        target_loss=target_loss,
-    )
-
-    if paused:
-        print("\n⏸️  Fine-tuning paused.")
-    else:
-        print("\n✓ Fine-tuning complete!")
-        print(f"\n📊 Run summary:")
-        print(f"  Questions processed  : {len(questions)}")
-        print(f"  Q&A pairs generated  : {len(qa_pairs)}")
-        print(f"  Epochs trained       : {epochs}")
-        print(f"  Generated data       : {generated_file}")
-        print(f"  Answer log           : {log_path}")
-
-    ft_logger.display_summary()
+    print(f"\n✓ Finished. Your pairs are in: {pairs_file}")
+    if trained:
+        ft_logger.display_summary()
 
 # FINE-TUNE ON A SAVED CONVERSATIONAL DATASET FILE  (no Ollama needed)
 
@@ -3401,461 +3120,6 @@ def finetune_on_conversational_dataset(model, tokenizer, device='cpu',
         print(f"  Dataset used : {data_source}")
 
     ft_logger.display_summary()
-
-# SELF-IMPROVING Q&A WITH AUTOMATED FEEDBACK
-
-def self_improving_qa(model, tokenizer, device='cpu', model_manager=None, 
-                     model_name="my_model", max_length=150, temperature=0.7,
-                     user_context="", preset_target_avg=None):
-    """
-    Interactive Q&A with automated evaluation and self-improvement through fine-tuning
-    """
-    model.eval()
-    
-    print("\n" + "="*60)
-    print("🔄 SELF-IMPROVING Q&A WITH AUTOMATED FEEDBACK")
-    print("="*60)
-    print("\n💡 How it works:")
-    print("  1. You ask a question (or load from folder)")
-    print("  2. Model generates an answer")
-    print("  3. Ollama evaluates the answer (scores 1-10)")
-    print("  4. Poor answers are collected")
-    print("  5. You can fine-tune on collected feedback")
-    print("\n⚠️  Requires: Ollama server running with a model selected")
-    if user_context.strip():
-        print(f"\n📋 Active context: {user_context[:120]}{'…' if len(user_context) > 120 else ''}")
-    print("Type 'quit' to exit, 'feedback' to see stats, 'improve' to fine-tune\n")
-    
-    # Initialize logger, feedback system, and config
-    logger = TrainingLogger(model_name)
-    feedback_collector = FeedbackCollector(model_name)
-    config_manager = ConfigManager(model_name)
-    
-    # Check Ollama availability
-    print("Initializing Ollama evaluator...")
-    evaluator_validator = OllamaValidator()
-    
-    if not evaluator_validator.available:
-        print("❌ Ollama server not available")
-        return
-    
-    if not evaluator_validator.list_models():
-        print("❌ No evaluator model selected")
-        return
-    
-    evaluator = SelfImprovingEvaluator(evaluator_validator, user_context=user_context)
-    print(f"✓ Using '{evaluator_validator.model}' as evaluator\n")
-
-    # Target average score
-    print("="*60)
-    print("🎯 TARGET AVERAGE SCORE")
-    print("="*60)
-    print("Ollama will rate every answer from 0 to 10.")
-    print("A running average is calculated across all answers.")
-    print("When that average reaches your target, training pauses")
-    print("and you choose whether to keep going or save and quit.")
-    print()
-    if preset_target_avg is not None:
-        _target_input = str(preset_target_avg)      # already entered in the menu
-        print(f"Using the target you entered in the menu: {_target_input}")
-    else:
-        _target_input = input(
-            "Enter target average score (0–10), or press Enter to skip: "
-        ).strip()
-    target_avg_score = None
-    if _target_input:
-        try:
-            target_avg_score = float(_target_input)
-            if not 0 < target_avg_score <= 10:
-                raise ValueError
-            print(f"✓ Training will pause when average score reaches {target_avg_score:.1f}/10")
-        except ValueError:
-            print("⚠️  Invalid value (use a number above 0, up to 10) — no score target set.")
-            target_avg_score = None
-    else:
-        print("⏭️  No target set — session runs until you type 'quit'.")
-    
-    # Question folder management
-    print("="*60)
-    print("📁 QUESTION SOURCE CONFIGURATION")
-    print("="*60)
-    
-    loaded_questions = []
-    use_question_folder = False
-    question_index = 0
-    
-    # Check if user has previous folder setting
-    prev_folder = config_manager.get_question_folder()
-    if prev_folder:
-        print(f"\n📌 Remembered folder: {prev_folder}")
-        use_prev = input("Use this folder again? (y/n): ").strip().lower()
-        
-        if use_prev == 'y':
-            valid, msg = QuestionLoader.validate_folder(prev_folder)
-            if valid:
-                loaded_questions = QuestionLoader.load_questions_from_folder(prev_folder)
-                use_question_folder = True
-                print(f"✓ {msg}")
-                print(f"✓ Loaded {len(loaded_questions)} questions")
-            else:
-                print(f"❌ {msg}")
-    
-    # Ask if user wants to load a new folder
-    if not use_question_folder:
-        print("\nDo you want to:")
-        print("  1. Ask questions manually")
-        print("  2. Load questions from a folder")
-        
-        choice = input("Select (1 or 2): ").strip()
-        
-        if choice == "2":
-            folder_path = input("\nEnter folder path with question files (.txt or .md): ").strip()
-            folder_path = os.path.expanduser(folder_path)
-            
-            valid, msg = QuestionLoader.validate_folder(folder_path)
-            if valid:
-                loaded_questions = QuestionLoader.load_questions_from_folder(folder_path)
-                config_manager.set_question_folder(folder_path)
-                use_question_folder = True
-                print(f"\n✓ {msg}")
-                print(f"✓ Loaded {len(loaded_questions)} questions from folder")
-                print(f"✓ Folder setting saved for next time")
-            else:
-                print(f"❌ {msg}")
-                use_question_folder = False
-    
-    print("\n" + "="*60)
-    print("Starting Q&A session...")
-    if use_question_folder:
-        print(f"📂 Using {len(loaded_questions)} questions from folder")
-        print()
-        print("Mode:")
-        print("  1. Manual   — you type 'next' between each question")
-        print("  2. Auto     — questions run one after another automatically")
-        mode_choice = input("Select mode (1 or 2, default 1): ").strip()
-        auto_advance = (mode_choice == "2")
-        if auto_advance:
-            print("✓ Auto mode — questions will run automatically.")
-            print("  Type 'pause' + Enter at any prompt to switch back to manual.")
-        else:
-            print("Type 'next' to use next question, 'manual' for manual input, 'quit' to exit")
-    else:
-        auto_advance = False
-        print("📝 Manual question input mode")
-        print("Type 'quit' to exit")
-    print("="*60 + "\n")
-    
-    with torch.no_grad():
-        while True:
-            print("\n" + "="*60)
-
-            # Auto-advance: pick next question without waiting for input
-            if auto_advance and use_question_folder and question_index < len(loaded_questions):
-                question = loaded_questions[question_index].strip()
-                question_index += 1
-                print(f"📂 Auto [{question_index}/{len(loaded_questions)}]: {question[:80]}")
-                # Still let the user interrupt between questions
-                try:
-                    interrupt = input("  ↳ Press Enter to continue, 'pause' to go manual, 'quit' to exit: ").strip().lower()
-                except EOFError:
-                    interrupt = ""
-                if interrupt == "quit":
-                    user_input = "quit"
-                    auto_advance = False
-                elif interrupt == "pause":
-                    auto_advance = False
-                    question_index -= 1      # not asked yet: it stays next in line
-                    print("✓ Switched to manual mode.")
-                    continue
-                else:
-                    user_input = question    # skip normal input(); go straight to generation
-            elif auto_advance and use_question_folder and question_index >= len(loaded_questions):
-                print("✅ All questions in folder completed.")
-                auto_advance = False
-                user_input = input("Question (or 'feedback'/'improve'/'quit'): ").strip()
-            # ──────────────────────────────────────────────────────────────
-            elif use_question_folder and question_index < len(loaded_questions):
-                print(f"📂 Question {question_index + 1}/{len(loaded_questions)}")
-                user_input = input("Question (or 'next'/'manual'/'feedback'/'improve'/'quit'): ").strip()
-            else:
-                user_input = input("Question (or 'feedback'/'improve'/'quit'): ").strip()
-            
-            if user_input.lower() == 'quit':
-                print("\n✨ Goodbye! Final statistics:")
-                stats = feedback_collector.get_statistics()
-                if stats['total_answers'] > 0:
-                    print(f"  Total answers evaluated: {stats['total_answers']}")
-                    print(f"  Average score: {stats['average_score']:.2f}/10")
-                    print(f"  High-quality answers: {stats['high_score_count']}")
-                    print(f"  Low-quality answers needing improvement: {stats['low_score_count']}")
-                break
-            
-            elif user_input.lower() == 'feedback':
-                stats = feedback_collector.get_statistics()
-                print("\n📊 FEEDBACK STATISTICS")
-                print("="*60)
-                if stats['total_answers'] == 0:
-                    print("No answers evaluated yet")
-                else:
-                    print(f"Total answers: {stats['total_answers']}")
-                    print(f"Average score: {stats['average_score']:.2f}/10")
-                    print(f"Best score: {stats['max_score']:.1f}/10")
-                    print(f"Worst score: {stats['min_score']:.1f}/10")
-                    print(f"High quality (≥6/10): {stats['high_score_count']}")
-                    print(f"Needs improvement (<6/10): {stats['low_score_count']}")
-                    
-                    # Show low-scoring answers
-                    low_scores = feedback_collector.get_low_scoring_answers()
-                    if low_scores:
-                        print(f"\n📝 Low-scoring answers to learn from:")
-                        for i, item in enumerate(low_scores[:5], 1):
-                            print(f"\n  {i}. Q: {item['question'][:50]}...")
-                            print(f"     Score: {item['score']:.1f}/10")
-                            print(f"     Issue: {item['comment'][:60]}...")
-                continue
-            
-            elif user_input.lower() == 'manual':
-                use_question_folder = False
-                auto_advance = False
-                question_index = 0
-                print("✓ Switched to manual question input")
-                continue
-
-            elif user_input.lower() == 'auto':
-                if use_question_folder and loaded_questions:
-                    auto_advance = True
-                    print("✓ Switched to auto mode.")
-                else:
-                    print("⚠️  No question folder loaded — cannot enable auto mode.")
-                continue
-            
-            elif user_input.lower() == 'next' and use_question_folder:
-                if question_index < len(loaded_questions):
-                    question = loaded_questions[question_index].strip()
-                    question_index += 1
-                    print(f"✓ Using question {question_index}/{len(loaded_questions)}")
-                else:
-                    print("✓ All questions from folder used! Starting over...")
-                    question_index = 0
-                    if len(loaded_questions) > 0:
-                        question = loaded_questions[question_index].strip()
-                        question_index += 1
-                    else:
-                        print("❌ No questions available")
-                        continue
-            
-            elif user_input.lower() == 'improve':
-                low_scores = feedback_collector.get_low_scoring_answers()
-                if not low_scores:
-                    print("✓ No low-scoring answers to learn from yet!")
-                    continue
-                
-                print(f"\n🎓 SELF-IMPROVEMENT FINE-TUNING")
-                print("="*60)
-                print(f"Found {len(low_scores)} low-scoring answers to learn from")
-                print("\nHow many epochs to fine-tune on feedback?")
-                print("(Recommended: 5-15, more if many wrong answers)")
-                
-                epochs_input = input("Enter epochs: ").strip()
-                try:
-                    improve_epochs = int(epochs_input)
-                    if improve_epochs <= 0:
-                        print("Invalid input")
-                        continue
-                except ValueError:
-                    print("Invalid input")
-                    continue
-                
-                # Create training data from feedback
-                training_data = feedback_collector.export_training_data()
-                
-                if not training_data.strip():
-                    print("No training data available")
-                    continue
-                
-                print(f"\n🔄 Fine-tuning on {len(low_scores)} feedback examples for {improve_epochs} epochs...")
-                print("This may take a moment...\n")
-                
-                # Create temporary dataset from feedback
-                train_dataset = TextDataset(training_data, tokenizer, seq_len=100)
-                if len(train_dataset) == 0:
-                    # BPE packs several characters into one token, so a small
-                    # feedback set can hold fewer than 100 tokens — shorten the window.
-                    train_dataset = TextDataset(
-                        training_data, tokenizer,
-                        seq_len=max(2, len(train_dataset.tokens) // 2))
-                train_loader = DataLoader(train_dataset, batch_size=2, shuffle=True)
-                
-                # Fine-tune
-                optimizer = _adamw_build_optimizer(model, lr=0.0003)
-                criterion = nn.CrossEntropyLoss()
-                model.train()
-                torch.set_grad_enabled(True)   # this whole loop runs inside torch.no_grad(); training needs gradients
-                
-                initial_loss = None
-                final_loss = None
-                
-                for epoch in range(improve_epochs):
-                    total_loss = 0
-                    for x, y in train_loader:
-                        x, y = x.to(device), y.to(device)
-                        logits = model(x)
-                        logits = logits.view(-1, model.vocab_size)
-                        y = y.view(-1)
-                        loss = criterion(logits, y)
-                        optimizer.zero_grad()
-                        loss.backward()
-                        optimizer.step()
-                        total_loss += loss.item()
-                    
-                    avg_loss = total_loss / len(train_loader)
-                    pct = (epoch + 1) / improve_epochs * 100
-                    bar_w = 25
-                    bar = "█" * int(bar_w * pct / 100) + "░" * (bar_w - int(bar_w * pct / 100))
-                    print(f"  Epoch {epoch + 1}/{improve_epochs}  [{bar}] {pct:.1f}%  ({epoch + 1}/{improve_epochs} epochs)  Loss: {avg_loss:.4f}")
-
-                    if epoch == 0:
-                        initial_loss = avg_loss
-                    final_loss = avg_loss
-
-                # Save improved model
-                if model_manager:
-                    model_manager.save_model(model, model_name)
-                    ft_base = model_manager.ftbackup_read(model_name)
-                    if ft_base is not None:         # so that "Resume" keeps this change
-                        model_manager.ftbackup_write(model, model_name, ft_base)
-                    print(f"✓ Model improved and saved: {model_name}")
-
-                # Log the self-improvement fine-tuning session
-                logger.log_training_session(
-                    epochs=improve_epochs,
-                    learning_rate=0.0003,
-                    batch_size=2,
-                    initial_loss=initial_loss,
-                    final_loss=final_loss,
-                    session_type="self-improvement-feedback"
-                )
-
-                model.eval()      # back to eval mode (dropout off) before answering again
-                torch.set_grad_enabled(False)  # back to inference mode for the rest of the session
-                print("✓ Self-improvement complete!")
-                continue
-
-            else:
-                # A typed question (auto / 'next' modes have already set `question`)
-                question = user_input
-                if not question:
-                    print("⚠️  Please enter a question")
-                    continue
-
-            # Regular Q&A with evaluation
-            # Build prompt
-            full_prompt = f"Q: {question}\nA:"
-            
-            # Encode prompt
-            print("\n⏳ Generating answer...", end=" ")
-            
-            try:
-                tokens_list, _ = tokenizer.encode_prompt(full_prompt)
-                
-                tokens = torch.tensor(tokens_list, dtype=torch.long).unsqueeze(0).to(device)
-            except Exception as e:
-                print(f"❌ Error: {e}")
-                continue
-            
-            # Generate
-            for i in range(max_length):
-                logits = model(tokens)
-                next_logits = logits[0, -1, :]
-                next_logits = next_logits / temperature
-                probs = torch.softmax(next_logits, dim=-1)
-                next_token = torch.multinomial(probs, 1)
-                tokens = torch.cat([tokens, next_token.unsqueeze(0)], dim=1)
-                if tokens.shape[1] > 200:
-                    tokens = tokens[:, -200:]
-            
-            generated_tokens = tokens[0].cpu().numpy().tolist()
-            generated_text = tokenizer.decode(generated_tokens)
-            print("✓")
-            
-            print("\n" + "="*60)
-            print("📝 ANSWER:")
-            print("="*60)
-            print(generated_text)
-            print("="*60)
-            
-            # Evaluate answer
-            print("\n🔍 Evaluating with Ollama...", end=" ")
-            score, comment = evaluator.evaluate_answer(question, generated_text)
-            
-            if score is not None:
-                print(f"✓\n")
-
-                # Record feedback first so averages include this answer
-                feedback_collector.add_feedback(question, generated_text, score, comment)
-                logger.log_qa(question, generated_text, score=score, source="self-improving-qa")
-
-                stats = feedback_collector.get_statistics()
-                avg   = stats['average_score']
-                total = stats['total_answers']
-
-                # Score display
-                score_fill = int(round(score / 10 * 20))
-                avg_fill   = int(round(avg   / 10 * 20))
-                score_bar  = "█" * score_fill + "░" * (20 - score_fill)
-                avg_bar    = "█" * avg_fill   + "░" * (20 - avg_fill)
-
-                print(f"⭐ Score   [{score_bar}] {score:.1f}/10")
-                print(f"📊 Average [{avg_bar}] {avg:.2f}/10  (over {total} answer{'s' if total != 1 else ''})")
-                print(f"📌 Feedback: {comment}")
-
-                if target_avg_score is not None:
-                    progress_to_target = min(avg / target_avg_score * 100, 100)
-                    t_fill = int(progress_to_target / 100 * 20)
-                    t_bar  = "█" * t_fill + "░" * (20 - t_fill)
-                    print(f"🎯 Target  [{t_bar}] {progress_to_target:.1f}% of {target_avg_score:.1f}")
-
-                if score >= 8:
-                    print("✅ Excellent answer!")
-                elif score >= 6:
-                    print("👍 Good answer")
-                else:
-                    print("⚠️  Needs improvement — added to learning dataset")
-                    print(f"   Tip: type 'improve' to fine-tune on "
-                          f"{len(feedback_collector.get_low_scoring_answers())} low-scoring answers")
-
-                # Check target average
-                if target_avg_score is not None and avg >= target_avg_score:
-                    print()
-                    print("="*60)
-                    print(f"🏆  TARGET REACHED!  Average: {avg:.2f}/10  (target: {target_avg_score:.1f})")
-                    print(f"    Answers evaluated: {total}")
-                    print("="*60)
-                    pause_choice = input(
-                        "Press Enter to keep training  —OR—  type 'quit' to save and exit: "
-                    ).strip().lower()
-                    if pause_choice in ('quit', 'q', 'exit'):
-                        if model_manager:
-                            model_manager.save_model(model, model_name)
-                            print(f"\n✓ Model saved: {model_name}")
-                        print(f"\n📊 Final stats:  {total} answers  |  avg {avg:.2f}/10"
-                              f"  |  best {stats['max_score']:.1f}  |  worst {stats['min_score']:.1f}")
-                        print("\nGoodbye! 👋")
-                        return
-                    else:
-                        print(f"✓ Continuing — target stays at {target_avg_score:.1f}/10\n")
-
-            else:
-                print("❌ Could not evaluate")
-            
-            # Show next action suggestions
-            if use_question_folder and not auto_advance:
-                print(f"\n🔄 Next: 'next' for Q{question_index + 1}/{len(loaded_questions)}"
-                      f" | 'auto' for auto mode | 'improve' to fine-tune | 'quit'")
-            elif auto_advance:
-                pass   # auto mode prints its own continue prompt at the top of the loop
-            else:
-                print("\n🔄 Next: Ask another question | 'improve' to fine-tune | 'quit'")
 
 # OLLAMA-COMPATIBLE LOCAL SERVER
 
@@ -5627,7 +4891,7 @@ def test_model_on_dataset(model, tokenizer, device, model_manager, model_name):
     print(f"     {_perplexity_rating(m['ppl_equiv'], m['near_random'])}   (perplexity {ppl:.2f}{_eq_note})")
     print("=" * 60)
     print("\n  ℹ️   This test is now COMPLETE.  Avoid re-running it — use")
-    print("       the Validation option (sub-option 5) for ongoing checks.")
+    print("       the Validation option (sub-option 4) for ongoing checks.")
 
     # Save test certificates
     cert_ts   = datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -7542,14 +6806,13 @@ def _main_menu_session():
                 print("="*60)
                 print("  1. Train more epochs on new or old data")
                 print("  2. Ollama model-based feedback learning")
-                print("  3. Use already-trained LLM for reinforcement feedback learning")
-                print("  4. Score model on dataset  (no training — pure evaluation)")
-                print("  5. Validate model          (repeatable — overfitting check)")
-                print("  6. Test model              (one-shot final benchmark)")
-                print("  7. Train on conversational dataset file  (no Ollama needed)")
-                print("  8. Multiple-choice quiz    (ask the LLM MCQ-style questions)")
-                print("  9. Back to main menu")
-                sub = input("\nSelect sub-option (1-9): ").strip()
+                print("  3. Score model on dataset  (no training — pure evaluation)")
+                print("  4. Validate model          (repeatable — overfitting check)")
+                print("  5. Test model              (one-shot final benchmark)")
+                print("  6. Train on conversational dataset file  (no Ollama needed)")
+                print("  7. Multiple-choice quiz    (ask the LLM MCQ-style questions)")
+                print("  8. Back to main menu")
+                sub = input("\nSelect sub-option (1-8): ").strip()
 
                 # 2-1: MORE EPOCHS
                 if sub == "1":
@@ -7712,45 +6975,8 @@ def _main_menu_session():
                     _ask_question_file_scoring(model, tokenizer, device,
                                                model_manager, model_name)
 
-                # 2-3: RL WITH ALREADY-TRAINED LLM
+                # 2-3: DATASET SCORING
                 elif sub == "3":
-                    print("\n" + "="*60)
-                    print("REINFORCEMENT FEEDBACK LEARNING (LLM as teacher)")
-                    print("="*60)
-
-                    # Ollama evaluator
-                    evaluator_v = OllamaValidator()
-                    if not evaluator_v.available:
-                        print("❌ Ollama not running. Start Ollama and retry.")
-                        continue
-
-                    model_name = _pick_saved_model("Model to improve: ")
-                    if not model_name:
-                        continue
-                    model, tokenizer = _load_model_and_tokenizer(model_name)
-                    if model is None:
-                        continue
-
-                    rl_context = _collect_user_context("RL Feedback Learning")
-                    target_avg = None
-                    raw_avg = input("Pause when average score reaches (0-10, Enter to skip): ").strip()
-                    try:
-                        target_avg = float(raw_avg)
-                    except ValueError:
-                        pass
-
-                    self_improving_qa(model, tokenizer, device=device,
-                                      model_manager=model_manager,
-                                      model_name=model_name,
-                                      user_context=rl_context,
-                                      preset_target_avg=target_avg)
-
-                    # Optional question-file scoring after RL session
-                    _ask_question_file_scoring(model, tokenizer, device,
-                                               model_manager, model_name)
-
-                # 2-4: DATASET SCORING
-                elif sub == "4":
                     print("\n" + "="*60)
                     print("SCORE MODEL ON DATASET")
                     print("="*60)
@@ -7767,8 +6993,8 @@ def _main_menu_session():
                         model, tokenizer, device, model_manager, model_name
                     )
 
-                # 2-5: VALIDATE
-                elif sub == "5":
+                # 2-4: VALIDATE
+                elif sub == "4":
                     print("\n" + "="*60)
                     print("VALIDATE MODEL ON VALIDATION DATASET")
                     print("="*60)
@@ -7789,8 +7015,8 @@ def _main_menu_session():
                         model_name, state_manager=tsm_val
                     )
 
-                # 2-6: TEST
-                elif sub == "6":
+                # 2-5: TEST
+                elif sub == "5":
                     print("\n" + "="*60)
                     print("TEST MODEL ON TEST DATASET  (final benchmark)")
                     print("="*60)
@@ -7807,8 +7033,8 @@ def _main_menu_session():
                         model, tokenizer, device, model_manager, model_name
                     )
 
-                # 2-7: TRAIN ON CONVERSATIONAL DATASET FILE
-                elif sub == "7":
+                # 2-6: TRAIN ON CONVERSATIONAL DATASET FILE
+                elif sub == "6":
                     print("\n" + "="*60)
                     print("TRAIN ON CONVERSATIONAL DATASET FILE")
                     print("="*60)
@@ -7830,8 +7056,8 @@ def _main_menu_session():
                     _ask_question_file_scoring(model, tokenizer, device,
                                                model_manager, model_name)
 
-                # 2-8: MULTIPLE-CHOICE QUIZ
-                elif sub == "8":
+                # 2-7: MULTIPLE-CHOICE QUIZ
+                elif sub == "7":
                     model_name = _pick_saved_model("Model to quiz: ")
                     if not model_name:
                         continue
@@ -7842,10 +7068,10 @@ def _main_menu_session():
 
                     run_mcq_quiz(model, tokenizer, device, model_manager, model_name)
 
-                elif sub == "9":
+                elif sub == "8":
                     break
                 else:
-                    print("❌ Invalid sub-option. Please select 1-9.")
+                    print("❌ Invalid sub-option. Please select 1-8.")
 
         # OPTION 3 — LOAD AND GENERATE
 
