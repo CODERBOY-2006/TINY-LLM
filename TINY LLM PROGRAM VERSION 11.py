@@ -1401,6 +1401,76 @@ class ModelManager:
         """Return dict of models that haven't finished training."""
         return self._load_registry()
 
+# DELETE A SAVED MODEL  (main-menu option 5)
+
+def _mdel_files(model_manager, model_name):
+    """Every file in saved_models that belongs to *model_name*, the weights last.
+
+    Whole file names are matched, never a prefix: deleting 'bot' cannot touch 'bot_v2'.
+    """
+    stamp = r"\d{8}_\d{6}"
+    wanted = re.compile(
+        re.escape(model_name) +
+        r"(\.pt|_backup\.pt|_tokenizer\.json|_train_state\.json|_metadata\.json"
+        r"|_training_log\.txt|_qa_log\.txt|_ollama_pairs\.txt|_val_history\.json"
+        r"|_loss_history\.csv|_loss_curve_session\d+\.png"
+        rf"|_(val|score|TEST_CERTIFICATE)_{stamp}\.txt|_mcq_quiz_{stamp}\.log"
+        # spare copies written when one of the files above was locked
+        r"|_(tokenizer|metadata|training_log|qa_log|loss_history|loss_curve_session\d+)"
+        rf"_unsaved_{stamp}\.\w+)"
+        r"(\.tmp|\.part|\.unsaved)?",                   # half-written leftovers
+        re.IGNORECASE if os.name == 'nt' else 0)        # Windows file names ignore case
+    files = [p for p in model_manager.model_dir.iterdir()
+             if p.is_file() and wanted.fullmatch(p.name)]
+    # Core files go last (weights at the very end): if some file is locked, the delete
+    # stops while the model is still listed.
+    core = [model_name + end for end in
+            ("_train_state.json", "_tokenizer.json", "_backup.pt", ".pt")]
+    return sorted(files, key=lambda p: (core.index(p.name) if p.name in core else -1, p.name))
+
+
+def _mdel_delete(model_manager, model_name):
+    """Show what will go, ask for 'yes', then delete the model."""
+    files = _mdel_files(model_manager, model_name)
+    print(f"\n⚠️  This PERMANENTLY deletes model '{model_name}' ({len(files)} file(s)):")
+    print("     " + ", ".join(p.name for p in files))
+    if any(p.name.endswith("_ollama_pairs.txt") for p in files):
+        print("   This includes the question/answer pairs you taught it — "
+              "copy that file first to keep them.")
+    if input("   Type 'yes' to delete: ").strip().lower() != 'yes':
+        print("   Cancelled — nothing was deleted.")
+        return
+    for p in files:
+        try:
+            p.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"❌ Could not delete {p.name} ({type(e).__name__}) — is it open in another program?")
+            print(f"   Stopped; '{model_name}' is still listed.  Close that program and delete it again.")
+            return
+    try:
+        model_manager.mark_trained(model_name)      # also drop it from the unfinished sessions
+    except OSError as e:
+        print(f"⚠️  Could not update the unfinished-model list ({type(e).__name__}).")
+    print(f"🗑️  Deleted model '{model_name}'.")
+
+
+def _mdel_menu(model_manager):
+    """List the saved models and let the user delete them, one at a time."""
+    while True:
+        models = model_manager.list_models()
+        if not models:
+            return
+        raw = input("\nDelete a model? Enter its number or name (Enter = back): ").strip()
+        if not raw:
+            return
+        names = [m.stem for m in models]
+        if raw.isdecimal() and 1 <= int(raw) <= len(names):
+            _mdel_delete(model_manager, names[int(raw) - 1])
+        elif raw in names:
+            _mdel_delete(model_manager, raw)
+        else:
+            print(f"❌ '{raw}' not found.")
+
 # TRAINING STATE MANAGER
 
 class TrainingStateManager:
@@ -5147,6 +5217,24 @@ def score_model_on_dataset(model, tokenizer, device, model_manager, model_name):
 # functions/methods elsewhere in this file (e.g. OllamaValidator.ask_question,
 # which has a similar name but a different purpose and signature).
 
+def _mcq_folder_files(folder):
+    """The question files in *folder* and its subfolders: every .txt holding at
+    least one 'question|correct|incorrect' line."""
+    good, skipped = [], []
+    for f in sorted(Path(folder).rglob("*.txt")):
+        if not f.is_file():
+            continue
+        try:
+            usable = bool(mcq_load_questions(f))
+        except (OSError, UnicodeDecodeError):
+            usable = False
+        (good if usable else skipped).append(f)
+    print(f"📂 Found {len(good)} question file(s) in '{folder}'.")
+    if skipped:
+        print("   Skipped (unreadable, or no question lines): "
+              + ", ".join(f.name for f in skipped))
+    return good
+
 def mcq_choose_files(current=None):
     """
     Pick one OR MORE MCQ question files using the persistent _mcq_registry,
@@ -5158,8 +5246,8 @@ def mcq_choose_files(current=None):
       'a'          — select every saved file
       '1 3 4'      — space/comma separated numbers to pick several saved files
       a single '2' — pick just that one saved file (same as before)
-      a new path   — load it, then prompt for another so several brand-new
-                     (not yet saved) files can be queued up in one go
+      a new path   — a file, or a folder (loads every question file in it);
+                     then prompt for another so several can be queued up
 
     Returns a list of resolved file paths (empty list if cancelled).
     """
@@ -5170,9 +5258,9 @@ def mcq_choose_files(current=None):
         print(f"\n📂 Saved MCQ question file(s) ({len(saved)} available):\n")
         _mcq_registry.display(saved)
         print("\nEnter a number, several numbers separated by spaces (e.g. '1 3'),")
-        print("'a' for ALL saved files, a new file path, or 'm' to manage saved entries.")
+        print("'a' for ALL saved files, a new file or folder path, or 'm' to manage saved entries.")
     else:
-        print("\nNo saved MCQ question files yet. Type a path to load one, "
+        print("\nNo saved MCQ question files yet. Type a file or folder path, "
               "or create one first (option 4).")
 
     current = current or []
@@ -5214,22 +5302,28 @@ def mcq_choose_files(current=None):
             print(f"✓ Selected {len(chosen)} saved file(s).")
         return chosen
 
-    # Otherwise treat input as one or more NEW paths (existing files only —
-    # use option 4 to create). Keep prompting so several new files can be
-    # queued up in one go instead of repeating this whole menu each time.
+    # Otherwise treat input as one or more paths: a question file, or a folder
+    # whose question files are all loaded (use option 4 to create a new file).
+    # Keep prompting so several can be queued up in one go.
     chosen = []
     raw = choice
     while raw:
+        raw = raw.strip('"\'').strip()          # Windows "Copy as path" adds quotes
         path = raw if raw.endswith(".txt") else raw + ".txt"
-        if not Path(path).exists():
-            print(f"⚠️ Could not find '{path}'. Use option 4 to create a new file.")
+        found = []
+        if Path(path).is_file():
+            found = [path]
+        elif raw and Path(raw).is_dir():
+            found = _mcq_folder_files(raw)
         else:
-            resolved = str(Path(path).resolve())
+            print(f"⚠️ Could not find a file or folder at '{raw}'. Use option 4 to create a new file.")
+        for item in found:
+            resolved = str(Path(item).resolve())
             if _mcq_registry.add(resolved):
                 print(f"✓ Added to registry: {resolved}")
             if resolved not in chosen:
                 chosen.append(resolved)
-        raw = input("Add another new file path? (blank to finish): ").strip()
+        raw = input("Add another file or folder path? (blank to finish): ").strip()
 
     return chosen
 
@@ -6607,7 +6701,7 @@ def _main_menu_session():
         print("  2. Fine-tune existing model")
         print("  3. Load and generate with existing model")
         print("  4. Export / Serve model for Ollama")
-        print("  5. List saved models")
+        print("  5. List / delete saved models")
         print("  6. GPU / compute settings")
         print("  7. Cloud training (Modal)")
         print("  8. Exit")
@@ -7211,10 +7305,10 @@ def _main_menu_session():
             elif sub4 == "3":
                 gguf_export_menu(model, tokenizer, model_name)
 
-        # OPTION 5 — LIST SAVED MODELS
+        # OPTION 5 — LIST / DELETE SAVED MODELS
 
         elif choice == "5":
-            model_manager.list_models()
+            _mdel_menu(model_manager)
 
         # OPTION 6 — GPU / COMPUTE SETTINGS
 
